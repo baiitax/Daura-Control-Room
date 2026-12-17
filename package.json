@@ -1,0 +1,31 @@
+{
+  "name": "daura-command",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Daura Command — offline-first Senatorial Election Monitoring, Situation Room & INEC IReV Reconciliation System for Katsina North (Daura Zone), Katsina State (INEC State Code 20)",
+  "license": "UNLICENSED",
+  "author": "Decidido Limited — Engineering & Electoral Operations Division",
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=20.10.0"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "dev": "turbo run dev",
+    "clean": "turbo run clean && rm -rf node_modules",
+    "db:migrate": "bash infra/migrations/run.sh",
+    "db:seed": "turbo run build --filter=@daura/seed && pnpm --filter @daura/seed start",
+    "infra:config": "docker compose -f infra/docker-compose.yml config",
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d",
+    "infra:down": "docker compose -f infra/docker-compose.yml down"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "turbo": "^2.11.16",
+    "typescript": "^5.9.3"
+  }
+}

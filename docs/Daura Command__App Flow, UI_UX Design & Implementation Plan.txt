@@ -1,0 +1,256 @@
+
+===== PAGE 1 =====
+DECIDIDO LIMITED — PRODUCT & DELIVERY DESIGN & EXECUTION BLUEPRINT (V1.0)
+Daura Command: App Flow, UI/UX Design System & 4-
+Week Implementation Plan
+End-to-End User Journeys, Interface Specifications & Sprint Execution Roadmap for Katsina North
+(Daura Zone)
+PREPARED BY: Decidido Limited — Product Design, Engineering & Field Operations
+TARGET
+DEPLOYMENT:
+Daura Zone (Katsina North) — 12 LGAs, 128 Wards, ~1,984 Polling Units
+DOCUMENT DATE: December 16, 2026
+ELECTION DAY: Saturday, January 16, 2027 (Hard Code Freeze: January 14, 2027)
+1. End-to-End Application Flows
+Every user interaction in Daura Command is engineered for high-stress, low-connectivity
+environments. Below are the four primary operational flows governing Election Day from 6:30 AM
+deployment to final collation defense.
+Decidido Limited — Daura Command App Flow, UI/UX Design & Implementation Plan (v1.0) Page 1 of 6
+===== PAGE 2 =====
+1.1 Field Agent Journey (PWA / Android APK & Offline Failover)
+[1. Login & Binding]
+Enter Whitelisted Phone + 6-Digit PIN ──▶ Bind Device to Assigned PU Code 
+(20/LGA/Ward/PU)
+       │
+       ▼
+[2. Morning Readiness (06:30 – 08:30)]
+Tap "Arrived at PU" (Auto GPS + Time) ──▶ Tap "INEC Arrived" ──▶ Tap "Voting 
+Started"
+       │
+       ├──(If Emergency at Any Time)──▶ [SOS Drawer] Select Category ──▶ Silent 
+Alert Sent
+       │                                (BVAS Fail / Thuggery / Late INEC / 
+Tampering)
+       ▼
+[3. Midday & Close (12:00 – 14:30+)]
+Log Midday Turnout Estimate ──▶ Tap "Voting Closed / Counting Started"
+       │
+       ▼
+[4. Form EC8A Result Capture]
+Enter Accredited, Valid, Rejected & Party Votes ──▶ Capture Photo of Signed Form 
+EC8A
+       │
+       ├──(Online)──▶ Client Compresses to <=200KB ──▶ Upload to R2 ──▶ Status: 
+"Confirmed by HQ"
+       │
+       └──(Offline)─▶ Saved in IndexedDB Queue ──▶ Auto-Sync on 2G/3G Reconnect
+                      (Or Tap "Send via SMS" to pre-fill coded GSM message)
+Decidido Limited — Daura Command App Flow, UI/UX Design & Implementation Plan (v1.0) Page 2 of 6
+===== PAGE 3 =====
+1.2 Situation Room Verification & IReV Reconciliation Flow
+[Agent Form EC8A Arrives]                      [INEC IReV Poller Discovers New 
+Sheet]
+          │                                                      │
+          ▼                                                      ▼
+[Automated Anomaly Check]                      [SHA-256 Hash + R2 Archive + Dual-
+OCR]
+(Over-voting / GPS Drift)                                        │
+          │                                       ┌──────────────┴──────────────┐
+          ▼                                (Models Agree)                (Disagree 
+/ Blurry)
+[Clerk Verification Queue]                        │                             │
+Side-by-Side Photo vs. Typed Digits               ▼                             ▼
+          │                                [Auto-Reconcile]            [Clerk IReV 
+Review]
+   ┌──────┴──────┐                                │                             │
+(Match)      (Blurry Photo)                       └──────────────┬──────────────┘
+   │              │                                              ▼
+   ▼              ▼                             [Cross-Source Reconciliation 
+Engine]
+[VERIFIED]   [Auto-SMS to Agent:                ├── MATCHED ──▶ Green Status on 
+Map
+Updates PVT   "Re-snap EC8A"]                   ├── DISCREPANCY ──▶ Red Alert + 
+Legal Queue
+                                                └── FILE OVERWRITTEN ──▶ Critical 
+Audit Flag
+2. UI/UX Design System & Visual Language
+Daura Command uses two distinct visual modes derived from their physical environments: a High-
+Contrast Daylight Mode for Polling Unit Agents operating outdoors under bright northern Nigerian
+sun, and a Dark Command Mode for the Daura Situation Room 75" display wall and analyst desks
+to minimize eye strain over 24-hour shifts.
+2.1 Color Palette & Semantic Status Tokens
+Token Name Hex Code Functional & Semantic Application
+Command Navy #0F2942 Primary background for Situation Room wall display, navigation
+headers, and executive panels.
+Verified Emerald #0F4C3A Primary brand accent, verified Form EC8A badges, matched
+IReV status, and full-coverage LGAs.
+Collation Amber #D97706 Pending clerk verification, active ward collation, offline-queued
+items, and soft GPS warnings.
+Alert Crimson #DC2626 SOS emergency button, critical vote discrepancies, over-voting
+flags, and overwritten IReV files.
+Decidido Limited — Daura Command App Flow, UI/UX Design & Implementation Plan (v1.0) Page 3 of 6
+===== PAGE 4 =====
+Token Name Hex Code Functional & Semantic Application
+Daylight Surface #F8FAFC Field Agent PWA background ensuring maximum sunlight
+legibility with dark slate ( #0F172A ) text.
+2.2 Field Agent UX Principles (Low-Literacy & Outdoor Ergonomics)
+One-Handed Touch Targets: All primary action buttons (Check-In, Camera, Submit, SOS) are
+minimum 52px tall with generous spacing to prevent mis-taps on 5-inch budget Android screens.
+Instant English / Hausa Toggle: A persistent top-right pill switches all labels immediately (e.g.,
+Check In / Shiga Aiki, Upload Result / Tura Sakamako, Emergency / Gaggawa).
+Zero-Ambiguity Sync Indicator: A pinned status banner at the top of the app always shows one
+of three states: Online — Synced (Green), Offline — 1 Report Saved Locally (Amber), or Weak
+Signal — Tap to Send via SMS (Navy).
+Guided Form EC8A Camera Overlay: The camera viewfinder displays a rectangular alignment
+frame with a plain-language prompt ("Place all four corners of Form EC8A inside the box") and a
+clear preview step before compression.
+3. Key Screen Wireframe Specifications
+Interface / Screen Primary User Layout Hierarchy & Core Interactive Components
+1. Field Agent Home
+(Mobile PWA)
+PU Agent Header: PU Code, Ward/LGA name, Sync Badge, EN/HA
+toggle. Body: Vertical 4-step checklist (Check-In → Voting
+Started → Midday Turnout → Submit Result) with completed
+green checkmarks. Footer: Fixed full-width red SOS / Report
+Incident bar.
+2. Result Entry & EC8A
+Capture
+PU Agent Large numeric keypad inputs for Accredited Voters, Valid,
+Rejected, and top Senatorial party scores with live auto-sum
+check (warns immediately if Valid + Rejected >
+Accredited ). Bottom card launches camera capture and
+shows compressed file size (e.g., 148 KB Ready).
+3. Executive Wall
+Display (75" 4K)
+Candidate &
+Leadership
+Top Strip: 6 KPI metrics (PUs Reporting, Agents Active,
+EC8A Verified, IReV Synced, Active Incidents, Lead Margin).
+Center (60%): Interactive 12-LGA MapLibre map color-coded
+Green/Amber/Red. Right (40%): Dual-Tally PVT vs. IReV bar
+chart + live scrolling Incident Feed.
+4. Clerk Verification
+Desk
+Verification Clerk Split-Screen (50/50): Left pane shows zoomable, rotatable
+Form EC8A image with brightness slider; Right pane shows
+agent-typed numbers with anomaly flags. Bottom action bar:
+Approve & Verify (Green), Reject — Blurry Photo (Amber), or
+Flag Dispute (Red).
+Decidido Limited — Daura Command App Flow, UI/UX Design & Implementation Plan (v1.0) Page 4 of 6
+===== PAGE 5 =====
+Interface / Screen Primary User Layout Hierarchy & Core Interactive Components
+5. INEC Situation
+Report & Audit
+Legal & Audit
+Officers
+Top LGA upload velocity comparison bars (Agent % vs. IReV
+%). Clicking any flagged PU opens a Dual-Document
+Inspector showing Agent Form EC8A on the left, INEC IReV
+sheet on the right, red-highlighted variance rows, SHA-256
+hashes, and a 1-Click Export Legal Dossier button.
+4. Team Structure & Ownership Matrix
+To deliver cleanly within the 31-day window, Decidido Limited will assign a focused five-person core
+delivery pod with clear daily ownership:
+Role Headcount Primary Deliverables & Election Day Duty
+Tech Lead / Backend
+Engineer
+1 PostgreSQL/PostGIS schema, NestJS Field & Command APIs, Redis
+caching, Socket.io broadcasts, Africa’s Talking/Termii SMS/USSD
+webhooks.
+Frontend / PWA
+Engineer
+1 Offline-first Field Agent PWA (Dexie.js, client compression, EN/HA UI),
+Situation Room 12-LGA Map Dashboard, Verification Desk, and Legal
+Inspector.
+Python / Data & IReV
+Engineer
+1 INEC IReV ward/PU ID mapping, Celery polling worker, SHA-256
+archiver, Dual-Model Vision OCR pipeline, and reconciliation engine.
+DevOps / QA &
+Security Lead
+1 Cloudflare WAF & R2 setup, CI/CD, automated 15-minute DB backups,
+k6 load testing (2,000 concurrent agents), and Election Day uptime
+monitoring.
+Field Operations
+Coordinator
+1 Liaison with Campaign LGA Commanders, agent phone whitelisting,
+Hausa translation QA, training logistics, and physical Situation Room
+setup in Daura.
+5. Detailed 4-Week Implementation Plan (Dec 17, 2026 – Jan 16, 2027)
+Sprint & Window Engineering & Design Milestones Field, Ops & Exit Gate
+Sprint 1:
+Foundation
+Dec 17 – Dec 23
+Finalize Figma UI screens (PWA + Wall
+Display); provision Postgres/PostGIS, Redis,
+and Cloudflare R2; seed verified 12-LGA / 128-
+Ward / PU master table; build Auth, Check-In,
+and R2 Presign APIs; map historical IReV Ward
+IDs.
+Provision Africa’s Talking & Termii
+accounts/shortcodes; confirm Daura
+Situation Room venue &
+Starlink/inverter procurement; collect
+vetted 12 LGA & 128 Ward supervisor
+rosters.
+Decidido Limited — Daura Command App Flow, UI/UX Design & Implementation Plan (v1.0) Page 5 of 6
+===== PAGE 6 =====
+Sprint & Window Engineering & Design Milestones Field, Ops & Exit Gate
+Sprint 2: Core
+Build
+Dec 24 – Dec 30
+Ship Field Agent PWA (offline IndexedDB
+queue, image compression, EN/HA toggle); wire
+SMS/USSD failover webhooks; build Python
+IReV poller + Dual-OCR pipeline and
+benchmark on 100+ historical Katsina EC8A
+sheets.
+Bulk-import ~1,984 vetted PU agent
+phone numbers mapped to exact
+INEC PU codes; run MTN vs. Airtel
+signal checks across border LGAs
+(Baure, Zango, Mai'Adua, Mashi).
+Sprint 3:
+Command UI & QA
+Dec 31 – Jan 6
+Complete 75" Wall Display, 12-LGA interactive
+map, Clerk Verification Desk, Incident Board,
+INEC Situation Report tab, and Legal PDF
+Exporter; run k6 2,000-agent load test and
+Cloudflare WAF penetration check.
+Conduct Train-the-Trainer workshops
+for 12 LGA Commanders and 128
+Ward Supervisors; distribute power
+banks, quick-reference Hausa/English
+laminated cards, and login PINs.
+Sprint 4: Dry Run
+& Freeze
+Jan 7 – Jan 15
+Jan 9–10: Execute 3-hour Zone-Wide Dry-Run
+Simulation. Jan 11–13: Patch UX friction, dead-
+zone SMS edge cases, and OCR thresholds.
+Jan 14: Hard Code Freeze (no further
+deployments).
+Install 75" display, 6 analyst
+workstations, Starlink + 5G failover,
+and 5kVA inverter in Daura Situation
+Room; complete final shift briefing and
+morning comms check on Jan 15.
+6. Risk Mitigation & Election Day Runbook
+Operational Rule for January 16, 2027: Zero live code changes on Election Day. All recovery
+actions rely on pre-tested configuration switches, redundant comms channels, and read-replica
+failover.
+Mobile Data Blackout in Border Wards: Agents switch immediately to the pre-formatted GSM
+SMS/USSD shortcode; Situation Room desk clerks verify SMS tallies via direct voice call-back to
+the Ward Supervisor until the Form EC8A photo syncs once the agent reaches 3G coverage.
+INEC IReV Portal Slowdown or Rate Limiting: Because the Python IReV worker runs in an
+isolated VPC container, any INEC downtime leaves Field Agent reporting and Parallel Vote
+Tabulation 100% unaffected. Workers automatically back off and resume ingestion when IReV
+stabilizes.
+Situation Room Power or ISP Failure: Primary Starlink fails over automatically to dual
+MTN/Airtel 5G routers; 5kVA lithium inverter carries full command center load seamlessly with a
+standby generator on site.
+Post-Election Legal Handover (Jan 17 – Jan 18): Lock all database tables to read-only archive
+mode, generate complete LGA-by-LGA PDF/ZIP evidence dossiers with Section 84 SHA-256
+manifests, and deliver encrypted offline drives to the Senatorial Candidate’s legal counsel.
+Decidido Limited — Daura Command App Flow, UI/UX Design & Implementation Plan (v1.0) Page 6 of 6

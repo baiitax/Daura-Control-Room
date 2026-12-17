@@ -1,0 +1,113 @@
+# ============================================================================
+# Daura Command — local / staging infrastructure stack
+# PostgreSQL 16 + PostGIS 3.4 · Redis 7 (AOF) · MinIO (Cloudflare R2 emulation)
+#
+# All values default so `docker compose config` passes with no .env present;
+# production overrides come from the deployment environment (see .env.example).
+# Object storage is PRIVATE by default: the bucket is created with versioning
+# enabled and anonymous access disabled (TRD §1.1 — signed URLs only).
+# ============================================================================
+
+name: daura-command
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-daura}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-strong-password}
+      POSTGRES_DB: ${POSTGRES_DB:-daura_command}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER:-daura} -d $${POSTGRES_DB:-daura_command}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  redis:
+    image: redis:7.2-alpine
+    restart: unless-stopped
+    # AOF persistence per TRD §1.1; noeviction — this instance caches tallies
+    # and runs BullMQ, it must never silently drop keys under memory pressure.
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--maxmemory-policy",
+        "noeviction",
+      ]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-dauraadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-daura-local-secret-key}
+    ports:
+      - "${S3_PORT:-9000}:9000"
+      - "${S3_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+    # NOTE (PWA integration): browser-side presigned PUTs are cross-origin —
+    # after first boot the evidence bucket needs a CORS policy, e.g.:
+    #   mc alias set local http://localhost:9000 $S3_ACCESS_KEY $S3_SECRET_ACCESS_KEY
+    #   mc cors set local/$EVIDENCE_BUCKET '{
+    #     "CORSRules":[{"AllowedOrigins":["*"],
+    #       "AllowedMethods":["PUT","GET"],
+    #       "AllowedHeaders":["*"],
+    #       "ExposeHeaders":["ETag"],"MaxAgeSeconds":3600}]}'
+    # (the sandbox s3mock.py used for D-6 already answers OPTIONS preflight)
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  # Creates the private evidence bucket exactly as Cloudflare R2 is provisioned
+  # in production: versioned, zero anonymous read (TRD §1.1).
+  minio-init:
+    image: minio/mc:latest
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-dauraadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-daura-local-secret-key}
+      EVIDENCE_BUCKET: ${R2_BUCKET:-daura-ec8a-evidence}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
+        mc mb -p "local/$${EVIDENCE_BUCKET}"
+        mc anonymous set none "local/$${EVIDENCE_BUCKET}"
+        mc version enable "local/$${EVIDENCE_BUCKET}"
+        echo "bucket $${EVIDENCE_BUCKET} ready (private, versioned)"
+        exit 0
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:

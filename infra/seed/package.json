@@ -1,0 +1,26 @@
+{
+  "name": "@daura/seed",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Daura Zone master-data seed: 12 LGAs, sample wards/PUs with valid 20/XX/XX/XXX codes, and RBAC test accounts (Phase 1)",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/daura_zone_seed.js",
+    "register": "node dist/full_register.js",
+    "dev": "tsx daura_zone_seed.ts",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@daura/shared-types": "workspace:*",
+    "@node-rs/argon2": "^2.2.2",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}

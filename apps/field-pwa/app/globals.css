@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+/*
+ * Field Agent PWA — High-Contrast Daylight Mode (App Flow §2.1).
+ * Daylight Surface #F8FAFC background with dark slate #0F172A text for
+ * maximum legibility under bright northern Nigerian sun.
+ */
+:root {
+  --daylight-surface: #f8fafc;
+  --daylight-text: #0f172a;
+  --collation-amber: #d97706;
+  --alert-crimson: #dc2626;
+  --verified-emerald: #0f4c3a;
+}
+
+html,
+body {
+  background: var(--daylight-surface);
+  color: var(--daylight-text);
+  -webkit-text-size-adjust: 100%;
+}

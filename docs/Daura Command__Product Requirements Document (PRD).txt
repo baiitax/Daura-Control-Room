@@ -1,0 +1,417 @@
+
+===== PAGE 1 =====
+DECIDIDO LIMITED — ENGINEERING &
+DELIVERY
+PRODUCT REQUIREMENTS DOCUMENT
+(V1.0)
+Daura Command: Senatorial Election Monitoring,
+Situation Room & IReV Reconciliation System
+Technical Specification, System Architecture, Data Schema & 4-Week Delivery Plan
+PREPARED BY: Decidido Limited (Engineering & Electoral Operations Division)
+CLIENT: Office of the Senatorial Candidate, Daura Zone (Katsina North), Katsina State
+DOCUMENT DATE: December 16, 2026
+TARGET GO-LIVE: January 14, 2027 (Hard Code Freeze — 48 hours prior to the January 16, 2027 National
+Assembly Election)
+1. Executive Overview & Product Goals
+1.1 Problem Statement
+Conducting parallel vote tabulation and election day protection across Katsina North Senatorial
+District—spanning 12 Local Government Areas, 128 Electoral Wards, and ~1,980–1,984 Polling
+Units (exact 2027 unit count to be verified against INEC’s official register prior to database freeze)—
+exposes campaigns to four operational risks: delayed reporting from rural and border wards,
+unverified rumors causing misallocated rapid-response teams, silent alteration of figures between
+Polling Units and Ward/LGA collation centers, and missing or disorganized Form EC8A evidence for
+post-election legal defense.
+1.2 Product Vision
+Build a resilient, offline-first electoral command platform that connects vetted Polling Unit Agents,
+Ward/LGA Coordinators, and Situation Room Analysts into a single real-time pipeline—while
+simultaneously ingesting and reconciling live uploads from INEC’s Result Viewing Portal (IReV) to
+surface vote discrepancies before collation concludes.
+1.3 Key Success Metrics (KPIs)
+Morning Readiness: ≥ 90% of deployed Polling Unit Agents checked in with GPS verification
+before accreditation opens at 8:30 AM.
+Transmission Resilience: ≥ 95% of polling unit Form EC8A tallies transmitted within 20 minutes
+of local counting via PWA or SMS/USSD failover.
+Verification Latency: Median desk-clerk verification time ≤ 3 minutes from photo arrival to
+verified tally.
+IReV Audit Coverage: Automated ingestion and cryptographic archiving of newly published
+Daura Zone IReV sheets within 3–5 minutes of portal appearance (subject to INEC portal
+availability).
+Decidido Limited — Daura Command Product Requirements Document (v1.0) Page 1 of 10
+===== PAGE 2 =====
+System Uptime: ≥ 99.9% core API availability across the 48-hour Election Day and collation
+window.
+2. Geographic & Operational Scope
+The system is scoped exclusively to Katsina State (INEC State Code 20 ) — Katsina North
+(Daura) Senatorial District:
+12 Local Government Areas: Baure, Bindawa, Daura, Dutsi, Ingawa, Kankia, Kusada, Mai'Adua,
+Mani, Mashi, Sandamu, and Zango.
+128 Electoral Wards (Registration Areas) and ~1,980–1,984 Polling Units indexed strictly by
+INEC’s official 4-part alphanumeric PU code ( State/LGA/Ward/PU , e.g., 20/08/01/001 ).
+Election Day Operational Window: Simultaneous accreditation and voting run from 8:30 AM to
+2:30 PM (with all voters in the queue by 2:30 PM permitted to vote), followed by open counting,
+Form EC8A signing, and Ward/LGA collation.
+3. User Personas & Role-Based Access Control (RBAC)
+To prevent intelligence leaks if any field device is lost or compromised, permissions follow strict least-
+privilege isolation:
+Role Est. Count Device / Channel Permissions & Data Visibility
+Polling Unit (PU)
+Agent
+~1,984 (+
+backups)
+Android (PWA/APK) +
+GSM SMS/USSD
+Bound to 1 specific PU code. Can check in,
+report milestones, upload Form EC8A
+photos/numbers, and trigger SOS alerts.
+Cannot view Ward, LGA, or Zone vote totals.
+Ward Supervisor 128 Smartphone / Tablet
+(Web/PWA)
+Views check-in status, upload progress, and
+incident tickets for PUs in their assigned Ward
+only. Uploads Ward Collation Form EC8B.
+LGA Commander 12 Tablet / Laptop Views Ward and PU status across their
+assigned LGA, assigns rapid-
+response/security liaisons to incidents, and
+uploads LGA Collation Form EC8C.
+Verification Desk
+Clerk
+10–15 Situation Room
+Desktop
+Accesses the Verification Queue (Agent Form
+EC8A & IReV OCR fallback). Approves,
+rejects, or flags mismatched figures. Cannot
+alter raw audit logs.
+Incident & Security
+Officer
+3–5 Situation Room
+Desktop
+Monitors live SOS feed, updates ticket
+lifecycle ( OPEN  → DISPATCHED  →
+RESOLVED ), and logs escalation notes.
+Decidido Limited — Daura Command Product Requirements Document (v1.0) Page 2 of 10
+===== PAGE 3 =====
+Role Est. Count Device / Channel Permissions & Data Visibility
+Legal & Audit Officer 2–4 Situation Room
+Desktop
+Views side-by-side Agent vs. IReV
+discrepancies, SHA-256 hash trails, and
+exports Section 84-ready PDF evidence
+bundles.
+Executive /
+Candidate
+1–5 Wall Screen / Tablet
+(Read-Only)
+Views real-time color-coded 12-LGA map,
+verified Parallel Vote Tabulation (PVT) vs. live
+IReV totals, turnout trends, and high-severity
+incidents.
+Super Admin
+(Decidido)
+2–3 Secure Admin
+Console
+Manages user provisioning, phone
+whitelisting, IReV Election ID configuration,
+feature flags, and system health telemetry.
+4. Functional Requirements by Module
+Module 1: Field Agent Application (Offline-First PWA + Direct Android APK)
+FR-1.1 Device & Phone Binding: Agents authenticate via registered phone number + 6-digit
+PIN/OTP. Each session binds to a single assigned pu_code ; switching devices requires Super
+Admin reset.
+FR-1.2 Morning Check-In & Milestones: One-tap buttons for: (a) Arrived at PU (auto-captures
+GPS + timestamp), (b) INEC Officials Arrived, (c) BVAS Functional / Voting Started, (d) Midday
+Turnout Estimate (12:00 PM), and (e) Voting Closed / Counting Started.
+FR-1.3 Structured Result & Form EC8A Capture: Guided numeric inputs for Registered Voters,
+Accredited Voters (BVAS count), Valid Votes, Rejected Ballots, and party-by-party Senatorial
+scores. Mandatory camera capture of the signed Form EC8A with client-side image compression
+shrinking raw photos (4–6 MB) to 120–200 KB WebP/JPEG while preserving handwritten legibility
+for 2G/3G networks.
+FR-1.4 Offline Queue & Auto-Sync: All actions persist immediately to local IndexedDB
+(Dexie.js). A visible status badge ( Saved Offline  → Syncing  → Confirmed by HQ ) tracks
+delivery; queued payloads retry automatically with exponential backoff when connectivity returns.
+FR-1.5 One-Tap SOS / Incident Alert: Categorized quick-report buttons (BVAS Failure, Late
+INEC Arrival, Thuggery/Disruption, Vote Buying, Result Tampering Attempt, Agent Intimidation)
+with optional short voice note or photo attachment.
+FR-1.6 Bilingual UI: Instant toggle between English and Hausa labels to minimize operator error
+among rural agents.
+Decidido Limited — Daura Command Product Requirements Document (v1.0) Page 3 of 10
+===== PAGE 4 =====
+Module 2: Offline SMS & USSD Failover Gateway
+FR-2.1 Whitelist Enforcement: Inbound SMS/USSD payloads via Africa’s Talking (primary) and
+Termii (backup) are accepted only from pre-registered agent phone numbers mapped to a
+pu_code . Unrecognized senders are logged as security alerts and dropped.
+FR-2.2 Structured SMS Grammar: Check-in: IN <PU_CODE> ; Incident: SOS <TYPE_CODE>
+<SHORT_NOTE> ; Result Submission: RES <ACCREDITED> <P1> <P2> <P3> <OTHERS> <REJECTED> .
+FR-2.3 Interactive USSD Menu: Menu-driven reporting (e.g., *384*XXXX# ) for basic feature
+phones with step-by-step prompts in English/Hausa so agents do not have to memorize SMS
+syntax.
+FR-2.4 Automated Confirmation & Error Correction: Valid submissions trigger an immediate
+confirmation SMS echoing the parsed figures; malformed strings trigger a concise correction
+prompt.
+Module 3: Core Backend, Anomaly & Verification Engine
+FR-3.1 Automated Validation Rules: Every incoming submission is automatically checked for:
+Over-Voting ( Valid + Rejected > Accredited ), Accreditation Anomaly ( Accredited >
+Registered ), Geofence Warning (GPS > 500m from PU coordinates, flagged as soft warning),
+and Duplicate/Revision Lock (once VERIFIED , subsequent edits require Senior Supervisor
+approval).
+FR-3.2 Dual-Stage Verification Workflow: Submissions move from SUBMITTED  (Clerk Queue) to
+VERIFIED  (confirmed against Form EC8A photo and added to Official PVT), REJECTED_UNCLEAR
+(auto-SMS requests photo re-upload), or FLAGGED_DISPUTE  (routed to Legal Desk).
+FR-3.3 Cryptographic Evidence Logging (Section 84 Readiness): Computes a SHA-256 hash
+on receipt, writes the file to immutable object storage (Cloudflare R2), and appends an immutable
+audit log recording file hash, uploader ID, server UTC timestamp, client timestamp, IP/network
+metadata, and clerk verification trail.
+Module 4: INEC IReV Sync & Automated Reconciliation Engine (Python Microservice)
+FR-4.1 Election Day Dynamic Configuration: Admin console accepts the live 2027 Katsina
+North Senatorial irev_election_id  once published on Election Day morning, activating polling
+across all 128 pre-mapped Daura Zone Wards.
+FR-4.2 Scoped Polling & Snapshot Archiving: Asynchronous Celery workers poll INEC IReV
+ward/PU endpoints at staggered intervals (60–120s with jitter and exponential backoff). Every
+discovered Form EC8A/eEC8A is downloaded, hashed (SHA-256), parsed for available EXIF
+metadata, and archived to Cloudflare R2. If INEC later serves a different file hash for the same
+pu_code , both versions are retained and a high-priority IREV_FILE_REPLACED  alert fires.
+FR-4.3 Dual-Model Vision OCR Extraction: Downloaded sheets pass through image pre-
+processing (deskewing, contrast enhancement) and two independent Vision/OCR engines
+(Gemini Vision + Azure Document Intelligence). Consensus records ( ocr_consensus = true )
+advance automatically; disagreements or blurry scans route to the IReV Human Review Queue.
+Decidido Limited — Daura Command Product Requirements Document (v1.0) Page 4 of 10
+===== PAGE 5 =====
+FR-4.4 Automated Cross-Source Reconciliation: Matches Agent VERIFIED  results against
+IReV extracted results by pu_code  into five states: MATCHED , AGENT_AHEAD , IREV_AHEAD ,
+DISCREPANCY_CRITICAL  (vote variance or wrong PU sheet), or IREV_UNREADABLE  (blank/blurred
+upload).
+Module 5: Situation Room Command Dashboard
+FR-5.1 Executive Command View (Wall Display Mode): High-contrast dark-navy layout auto-
+refreshing via WebSockets with Top KPI Strip, Interactive 12-LGA GeoJSON Map
+(Green/Gold/Red status), and Dual-Tally PVT Bar comparing Verified Field Agent Tally vs. Live
+INEC IReV Tally.
+FR-5.2 INEC Situation Report & Reconciliation Tab: LGA-by-LGA progress bars comparing
+Field Upload % vs. INEC IReV Upload %, plus a Split-Screen Visual Inspector displaying Agent
+Form EC8A on the left and IReV sheet on the right with mismatched party rows highlighted in red.
+FR-5.3 Incident Command & Dispatch Board: Real-time Kanban/feed ( NEW  → ASSIGNED  →
+RESOLVED ) with LGA filter, severity badge, media preview, and one-click SMS/WhatsApp
+escalation to the assigned LGA Commander.
+FR-5.4 Legal Evidence Pack Exporter: Generates downloadable Ward or LGA ZIP/PDF dossiers
+containing side-by-side Form EC8A images, variance summary tables, SHA-256 hashes,
+timestamps, and verification audit certificates.
+Decidido Limited — Daura Command Product Requirements Document (v1.0) Page 5 of 10
+===== PAGE 6 =====
+5. System Architecture & Tech Stack Specification
+5.1 High-Level Data Flow
+[PU Agents: PWA/APK] ──(HTTPS/JSON + Compressed EC8A)──┐
+                                                       ▼
+[PU Agents: Offline] ──(SMS/USSD: Africa's Talking)──▶ [Cloudflare WAF]
+                                                             │
+                                                             ▼
+                                              [Core API: NestJS + BullMQ]
+                                                │        │           │
+                            ┌───────────────────┘        ▼           
+└──────────────┐
+                            ▼                  [PostgreSQL + PostGIS]               
+▼
+                   [Cloudflare R2]                       ▲                   
+[Redis Cache]
+                  (Immutable EC8A)                       │                          
+│
+                            ▲                            │                          
+▼
+                            │                 [Python IReV Worker]        
+[Socket.io Real-Time]
+                            └─────────────────(Celery + Dual OCR)                   
+│
+                                                         ▲                          
+▼
+                                               (Read-Only Polling)      [Situation 
+Room Dashboard]
+                                                         │                 
+(Next.js + MapLibre)
+                                                  [INEC IReV Portal]
+5.2 Confirmed Technology Stack
+Field App: Next.js (App Router PWA), Serwist (Service Worker), Dexie.js (IndexedDB), browser-
+image-compression , Capacitor (optional sideloaded Android APK).
+Command Dashboard: Next.js, Tailwind CSS, shadcn/ui, MapLibre GL JS (12-LGA GeoJSON),
+Recharts, Socket.io Client.
+Core Backend: Node.js (NestJS or Fastify), TypeScript, Socket.io, BullMQ, Prisma or Drizzle
+ORM.
+Database & Cache: Managed PostgreSQL 16 + PostGIS, Managed Redis.
+IReV & OCR Microservice: Python 3.12, FastAPI, Celery, httpx , OpenCV/Pillow, Dual Vision
+OCR (Gemini Vision + Azure Document Intelligence).
+Storage & Edge Security: Cloudflare R2 (zero egress), Cloudflare WAF, Rate Limiting, TLS 1.3.
+Messaging Gateways: Africa’s Talking (Primary USSD/2-Way SMS), Termii (Backup
+SMS/OTP/Broadcasts).
+Decidido Limited — Daura Command Product Requirements Document (v1.0) Page 6 of 10
+===== PAGE 7 =====
+6. Core Database Schema (PostgreSQL + PostGIS)
+-- 1. Electoral Geography Hierarchy (Seeded from verified INEC register)
+CREATE TABLE lgas (
+    id SERIAL PRIMARY KEY,
+    code VARCHAR(10) UNIQUE NOT NULL,        -- e.g., '20/08'
+    name VARCHAR(100) NOT NULL,              -- e.g., 'DAURA'
+    federal_constituency VARCHAR(120),
+    geom GEOMETRY(MultiPolygon, 4326)
+);
+CREATE TABLE wards (
+    id SERIAL PRIMARY KEY,
+    lga_id INT REFERENCES lgas(id),
+    code VARCHAR(15) UNIQUE NOT NULL,        -- e.g., '20/08/01'
+    name VARCHAR(120) NOT NULL,
+    irev_ward_object_id VARCHAR(64)          -- Pre-mapped INEC IReV Ward ID
+);
+CREATE TABLE polling_units (
+    pu_code VARCHAR(20) PRIMARY KEY,         -- e.g., '20/08/01/001'
+    ward_id INT REFERENCES wards(id),
+    lga_id INT REFERENCES lgas(id),
+    name VARCHAR(255) NOT NULL,
+    registered_voters INT DEFAULT 0,
+    irev_pu_object_id VARCHAR(64),
+    location GEOMETRY(Point, 4326)
+);
+-- 2. Vetted Personnel & Device Binding
+CREATE TABLE users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    full_name VARCHAR(150) NOT NULL,
+    phone_e164 VARCHAR(20) UNIQUE NOT NULL,  -- Whitelisted for App + SMS/USSD
+    role VARCHAR(30) NOT NULL,               -- PU_AGENT | WARD_SUP | LGA_CMD | 
+CLERK | LEGAL | EXEC | ADMIN
+    assigned_pu_code VARCHAR(20) REFERENCES polling_units(pu_code),
+    assigned_ward_id INT REFERENCES wards(id),
+    assigned_lga_id INT REFERENCES lgas(id),
+    pin_hash TEXT NOT NULL,
+    device_fingerprint VARCHAR(128),
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+-- 3. Election Day Milestones & Attendance
+CREATE TABLE pu_status_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    pu_code VARCHAR(20) REFERENCES polling_units(pu_code),
+    user_id UUID REFERENCES users(id),
+    event_type VARCHAR(30) NOT NULL,         -- CHECK_IN | INEC_ARRIVED | 
+VOTING_STARTED | TURNOUT_MIDDAY | COUNTING_STARTED
+    channel VARCHAR(10) NOT NULL,            -- PWA | SMS | USSD
+    turnout_estimate INT,
+gps lat DOUBLE PRECISION
+Decidido Limited — Daura Command Product Requirements Document (v1.0) Page 7 of 10
+===== PAGE 8 =====
+7. Core API Contract Summary
+Method & Endpoint Consumer Purpose & Key Payload Behavior
+POST /api/v1/auth/agent-login Field
+PWA/APK
+Validates phone_e164  + pin  +
+device_fingerprint ; returns short-
+lived JWT, offline refresh token, and
+assigned PU metadata.
+POST /api/v1/field/status Field
+PWA/APK
+Idempotent milestone check-in
+( client_event_id  prevents duplicate
+rows during flaky network retries).
+POST /api/v1/field/results/presign Field
+PWA/APK
+Issues a 5-minute pre-signed Cloudflare
+R2 upload URL for compressed Form
+EC8A images so binary traffic bypasses
+API compute memory.
+POST /api/v1/field/results Field
+PWA/APK
+Commits vote payload + R2 object key;
+computes SHA-256 hash, runs anomaly
+checks, enqueues Clerk Verification,
+broadcasts WebSocket update.
+POST
+/api/v1/webhooks/sms/africastalking
+Africa’s
+Talking
+Verifies webhook signature + sender
+whitelist, parses IN / RES / SOS , writes to
+DB, replies via SMS API.
+POST
+/api/v1/webhooks/ussd/africastalking
+Africa’s
+Talking
+Stateful session handler for menu-driven
+check-in, tallying, and SOS on non-
+smartphones.
+GET /api/v1/dashboard/summary Command UI Served from Redis (refreshed every 5s or
+on write event); returns Zone/LGA/Ward
+PVT totals, IReV sync counts, and active
+incident counts.
+PATCH
+/api/v1/clerk/submissions/:id/verify
+Verification
+Desk
+Transitions submission to VERIFIED  or
+REJECTED_UNCLEAR ; logs clerk ID and
+triggers live tally recomputation.
+GET /api/v1/irev/reconciliations Audit / Legal
+UI
+Filters by lga_id , ward_id , or
+reconciliation_status ; returns
+time-limited signed URLs for both Agent
+and IReV sheets.
+POST /api/v1/legal/export-dossier Legal Desk Queues async PDF/ZIP generation
+containing side-by-side EC8A sheets,
+SHA-256 manifests, and timestamp
+certificates for selected Ward/LGA.
+Decidido Limited — Daura Command Product Requirements Document (v1.0) Page 8 of 10
+===== PAGE 9 =====
+8. Non-Functional Requirements (NFRs)
+Performance & Concurrency: Must sustain ≥ 500 concurrent result uploads per minute
+during the 3:00 PM – 6:30 PM counting peak without dropping writes or degrading dashboard
+response times (> 500ms p95 API latency).
+Traffic Isolation: Deploy Field Write API ( field-api ), Command Read/WebSocket API
+( command-api ), and Python IReV Worker ( irev-worker ) as separate services so dashboard
+refreshes or IReV slowdowns do not affect field reporting.
+Low-Bandwidth Optimization: Field PWA initial bundle ≤ 350 KB gzipped; operates smoothly on
+Android 9+ budget devices (2GB RAM) over unstable 2G/3G connections.
+Security & Anti-Sabotage: All endpoints behind Cloudflare WAF with strict rate limits; TLS 1.3 in
+transit and AES-256 at rest; no public URLs for Form EC8A images (signed URLs only);
+automated PostgreSQL backups every 15 minutes on Election Day to a secondary region.
+Local Power & Connectivity Continuity: Primary Starlink + Secondary MTN/Airtel 5G failover
+router; pure sine-wave solar/inverter system backed by generator power at the Daura Situation
+Room.
+9. Testing, QA & Simulation Acceptance Criteria
+Release Gate Policy: No code enters production without passing all four mandatory verification
+gates prior to the January 14, 2027 Hard Code Freeze.
+1. Load & Burst Testing (Week 3): Simulate 2,000 concurrent PU agents submitting check-ins, 200
+KB compressed photos, and vote tallies within a 10-minute window using k6/Locust; target 0% lost
+writes and < 1% failed requests.
+2. Offline & Dead-Zone Drill (Week 3): Physically test PWA offline queuing (airplane mode →
+capture Form EC8A → reconnect) and SMS/USSD failover on both MTN and Airtel SIMs in low-
+signal environments.
+3. IReV OCR Benchmark (Week 2–3): Run the Python Dual-OCR pipeline against at least 100
+historical Katsina Form EC8A sheets from public IReV archives; verify consensus accuracy and
+confirm blurry/ambiguous sheets reliably route to human review.
+4. Full Zone-Wide Dry Run (Jan 9–10, 2027): All 12 LGA Commanders, 128 Ward Supervisors, and
+a representative pool of PU Agents execute a timed 3-hour mock election covering morning
+check-in, mock SOS dispatch, Form EC8A upload, desk verification, and mock IReV discrepancy
+resolution.
+Decidido Limited — Daura Command Product Requirements Document (v1.0) Page 9 of 10
+===== PAGE 10 =====
+10. 4-Week Engineering Delivery Schedule (Dec 17, 2026 – Jan 16, 2027)
+Sprint / Milestone Dates Exit Criteria & Deliverables
+Sprint 1: Core
+Foundation & Data
+Seeding
+Dec 17 – Dec 23 Verified 12-LGA / 128-Ward / PU master database seeded;
+Auth & phone-binding live; R2 storage + SHA-256 hashing
+ready; Africa’s Talking & Termii accounts/shortcodes
+provisioned; IReV Ward IDs pre-mapped.
+Sprint 2: Field PWA, SMS
+& IReV Worker
+Dec 24 – Dec 30 Offline PWA (English/Hausa) + client-side compression
+complete; SMS/USSD webhooks operational; Python IReV
+poller + Dual-OCR pipeline tested on historical Katsina EC8A
+sheets.
+Sprint 3: Command
+Dashboard & Hardening
+Dec 31 – Jan 6 Executive 12-LGA Map, Verification Desk, Incident Board,
+INEC Situation Report tab, and Legal PDF Exporter complete;
+k6 load tests & Cloudflare WAF rules verified; LGA/Ward
+Train-the-Trainer completed.
+Sprint 4: Zone Dry Run &
+Code Freeze
+Jan 7 – Jan 15 Full zone simulation executed (Jan 9–10); field bug fixes and
+SMS dead-zone patches deployed (Jan 11–13); Hard Code
+Freeze (Jan 14); Situation Room hardware burn-in & comms
+check (Jan 15).
+Decidido Limited — Daura Command Product Requirements Document (v1.0) Page 10 of 10

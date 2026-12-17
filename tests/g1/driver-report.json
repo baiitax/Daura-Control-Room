@@ -1,0 +1,31 @@
+{
+  "agents": 2000,
+  "elapsed_sec": 34.4,
+  "phases": {
+    "checkin": {
+      "ok": 2000,
+      "fail": 0,
+      "failures": []
+    },
+    "presign": {
+      "ok": 2000,
+      "fail": 0,
+      "failures": []
+    },
+    "put": {
+      "ok": 2000,
+      "fail": 0,
+      "failures": []
+    },
+    "commit": {
+      "ok": 2000,
+      "fail": 0,
+      "failures": []
+    }
+  },
+  "commit_p50_ms": 13658.3,
+  "commit_p95_ms": 15770.2,
+  "total_requests": 8000,
+  "failed_requests": 0,
+  "failed_pct": 0
+}

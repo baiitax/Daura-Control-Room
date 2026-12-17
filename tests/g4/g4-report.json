@@ -1,0 +1,80 @@
+{
+  "gate": "G4",
+  "mode": "in-sandbox accelerated simulation (physical dry run: Jan 9–10, 2027)",
+  "started_at": "2026-12-17T13:08:21.939Z",
+  "finished_at": "2026-12-17T13:08:38.361Z",
+  "total_ms": 16422,
+  "phases": [
+    {
+      "name": "P1 roster + readiness gate",
+      "ms": 94,
+      "ok": true,
+      "details": {
+        "deployed": 3979,
+        "agents": 128
+      }
+    },
+    {
+      "name": "P2 morning check-in (128 ward representatives)",
+      "ms": 1078,
+      "ok": true,
+      "details": {
+        "checkins_ok": 128,
+        "readiness_before": 2128,
+        "readiness_after": 2128,
+        "readiness_delta": 0
+      }
+    },
+    {
+      "name": "P3 SOS drill (12 LGAs: raise → dispatch → resolve)",
+      "ms": 573,
+      "ok": true,
+      "details": {
+        "raised": 12,
+        "dispatched": 12,
+        "resolved": 12,
+        "resolved_list_ok": true
+      }
+    },
+    {
+      "name": "P4 EC8A upload (128 PUs: counting → presign → PUT → commit)",
+      "ms": 2174,
+      "ok": true,
+      "details": {
+        "commits": 128,
+        "anomalies": 3,
+        "transmission": {
+          "total_counting_pus": 128,
+          "within_20min": 128,
+          "pct": 100
+        }
+      }
+    },
+    {
+      "name": "P5 desk verification (FIFO + double-verify guard)",
+      "ms": 325,
+      "ok": true,
+      "details": {
+        "verified": 10,
+        "double_verify": 409,
+        "clerk_kpi": {
+          "verified": 12,
+          "median_minutes": 650.7
+        }
+      }
+    },
+    {
+      "name": "P6 IReV mock discrepancy → legal resolution",
+      "ms": 12176,
+      "ok": true,
+      "details": {
+        "discrepancy_id": "c611dd86-e70c-4f35-a50d-1e51e823c3b0",
+        "resolve": 200,
+        "reresolve": 409,
+        "in_resolved_list": true
+      }
+    }
+  ],
+  "failures": [],
+  "verdict": "G4 DRILL PASS"
+}

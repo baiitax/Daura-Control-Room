@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+/*
+ * Situation Room — Dark Command Mode design tokens (App Flow §2.1).
+ * Semantic palette shared with @daura/shared-types DESIGN_TOKENS.
+ */
+:root {
+  --command-navy: #0f2942;
+  --verified-emerald: #0f4c3a;
+  --collation-amber: #d97706;
+  --alert-crimson: #dc2626;
+  --daylight-surface: #f8fafc;
+}
+
+html,
+body {
+  background: var(--command-navy);
+  color: #f8fafc;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* LGA map HTML markers (no glyph server required) */
+.lga-marker {
+  cursor: default;
+  pointer-events: none;
+}
+.lga-marker-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: rgba(10, 31, 51, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  padding: 2px 6px;
+  color: #f8fafc;
+  font-size: 10px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+  transform: translateY(-50%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+.lga-marker-card strong {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+.lga-marker-card span {
+  opacity: 0.6;
+}

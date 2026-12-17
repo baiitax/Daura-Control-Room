@@ -1,0 +1,328 @@
+
+===== PAGE 1 =====
+DECIDIDO LIMITED — SYSTEMS ENGINEERING TECHNICAL SPECIFICATION (V1.0)
+Daura Command: Technical Requirements Document
+(TRD), API Integration & Database Schema
+Production Architecture, Service Contracts, Third-Party Webhooks & PostgreSQL/PostGIS Schema
+SYSTEM SCOPE: Katsina North (Daura Zone) Senatorial Election — 12 LGAs, 128 Wards, ~1,984 Polling
+Units
+PREPARED BY: Decidido Limited — Engineering & Architecture Team
+DOCUMENT DATE: December 16, 2026
+TARGET FREEZE: January 14, 2027 (48 Hours Prior to Election Day — January 16, 2027)
+1. System Topology & Deployment Architecture
+Daura Command is architected as a decoupled, four-service deployment designed to isolate write-
+heavy field submissions from read-heavy Situation Room dashboards and external INEC IReV polling
+traffic. All public traffic terminates at Cloudflare Edge (WAF, DDoS mitigation, TLS 1.3).
+Service / Component Runtime & Framework Subdomain / Endpoint Scaling & Isolation Role
+Field Write API Node.js 22 (NestJS /
+Fastify)
+field-
+api.dauracommand.ng
+Handles agent auth, check-
+ins, R2 presigned uploads,
+result commits, and
+SMS/USSD webhooks. Auto-
+scales horizontally.
+Command Read & WS
+API
+Node.js 22 (NestJS +
+Socket.io)
+cmd-
+api.dauracommand.ng
+Serves Redis-cached
+dashboards, clerk verification
+actions, legal exports, and
+WebSocket broadcasts to
+Situation Room screens.
+IReV Sync & OCR
+Worker
+Python 3.12 (FastAPI +
+Celery)
+Internal VPC Only Polls INEC IReV endpoints,
+computes SHA-256 hashes,
+archives sheets to R2, and
+runs Dual-Model Vision OCR
++ reconciliation.
+Decidido Limited — Daura Command Technical Requirements, API & Database Specification (v1.0) Page 1 of 9
+===== PAGE 2 =====
+Service /
+Component
+Runtime &
+Framework Subdomain / Endpoint Scaling & Isolation Role
+Web Clients (PWA &
+UI)
+Next.js 15 (App
+Router)
+agent.dauracommand.ng
+command.dauracommand.ng
+Static/edge-cached
+frontend assets. Field PWA
+uses Serwist Service
+Worker + Dexie.js
+IndexedDB for full offline
+operation.
+1.1 Infrastructure & Reliability Requirements
+Database: Managed PostgreSQL 16 with PostGIS 3.4 extension (primary + 1 read replica for
+heavy analytics/legal exports). Automated point-in-time recovery (PITR) plus 15-minute logical
+snapshots on Election Day.
+Cache & Message Broker: Managed Redis 7.2 (AOF persistence enabled) serving three roles:
+BullMQ job queues, Socket.io Redis adapter for multi-instance WebSocket broadcasting, and live
+LGA/Ward tally caching.
+Object Storage: Cloudflare R2 private bucket ( daura-ec8a-evidence ) with Object Lock /
+versioning enabled. Zero public read access; all image views require 15-minute presigned GET
+URLs.
+Security Controls: Strict CORS, JWT access tokens (15-minute TTL) + rotating refresh tokens
+(7-day offline TTL for Field PWA), Argon2id PIN hashing, and Cloudflare WAF rate limits (60
+req/min per IP on write routes; 10 req/min on auth routes).
+2. REST API Integration Specification
+All API responses follow a standard envelope: {"status": "ok"|"error", "data": {...},
+"meta": {"timestamp": "ISO-8601"}} . Protected endpoints require Authorization: Bearer
+<jwt> . Write endpoints from the Field PWA must include an Idempotency-Key  UUID header to
+prevent duplicate records during flaky 2G/3G retries.
+2.1 Agent Authentication & Device Binding
+Endpoint: POST /api/v1/auth/agent-login
+Decidido Limited — Daura Command Technical Requirements, API & Database Specification (v1.0) Page 2 of 9
+===== PAGE 3 =====
+// Request Payload
+{
+  "phone_e164": "+2348031234567",
+  "pin": "482910",
+  "device_fingerprint": "sha256-android-9f8e7d6c5b4a"
+}
+// 200 OK Response
+{
+  "status": "ok",
+  "data": {
+    "access_token": "eyJhbGciOi...",
+    "refresh_token": "rt_9a8b7c6d...",
+    "agent": {
+      "id": "u_88412",
+      "full_name": "Musa Abdullahi",
+      "role": "PU_AGENT",
+      "assigned_pu": {
+        "pu_code": "20/08/01/004",
+        "pu_name": "KOFAR FADA PRIMARY SCHOOL I",
+        "ward_name": "SARKIN YARA A",
+        "lga_name": "DAURA",
+        "registered_voters": 642
+      }
+    }
+  }
+}
+2.2 Polling Unit Check-In & Milestone Reporting
+Endpoint: POST /api/v1/field/status  (Header: Idempotency-Key: <uuid> )
+Decidido Limited — Daura Command Technical Requirements, API & Database Specification (v1.0) Page 3 of 9
+===== PAGE 4 =====
+// Request Payload
+{
+  "client_event_id": "evt_7f6e5d4c-3b2a-4190-9f8e-1234567890ab",
+  "pu_code": "20/08/01/004",
+  "event_type": "VOTING_STARTED", // CHECK_IN | INEC_ARRIVED | VOTING_STARTED | 
+TURNOUT_MIDDAY | COUNTING_STARTED
+  "turnout_estimate": 120,
+  "gps_lat": 13.0359,
+  "gps_lng": 8.3163,
+  "client_timestamp": "2027-01-16T08:42:15+01:00"
+}
+// 201 Created Response
+{
+  "status": "ok",
+  "data": {
+    "event_id": "9c21a0f4-...",
+    "geofence_distance_m": 42,
+    "geofence_warning": false,
+    "server_timestamp": "2027-01-16T07:42:18Z"
+  }
+}
+2.3 Form EC8A Presigned Upload & Result Commit
+To prevent binary image uploads from exhausting API memory, the Field PWA executes a two-step
+upload: (1) compress Form EC8A client-side to ≤ 200 KB WebP/JPEG and request a presigned R2
+PUT URL, then (2) commit the structured vote tally with the uploaded object key.
+Step 1: POST /api/v1/field/results/presign  → Returns {"upload_url": "https://r2...",
+"file_key": "agent/20-08-01-004/1737041200.webp"} .
+Step 2: POST /api/v1/field/results  (Header: Idempotency-Key: <uuid> )
+Decidido Limited — Daura Command Technical Requirements, API & Database Specification (v1.0) Page 4 of 9
+===== PAGE 5 =====
+// Request Payload
+{
+  "pu_code": "20/08/01/004",
+  "accredited_voters": 412,
+  "valid_votes": 405,
+  "rejected_votes": 5,
+  "party_scores": {
+    "APC": 245,
+    "PDP": 130,
+    "NNPP": 20,
+    "LP": 6,
+    "OTHERS": 4
+  },
+  "ec8a_file_key": "agent/20-08-01-004/1737041200.webp",
+  "gps_lat": 13.0359,
+  "gps_lng": 8.3163,
+  "client_timestamp": "2027-01-16T15:18:40+01:00"
+}
+// 201 Created Response
+{
+  "status": "ok",
+  "data": {
+    "submission_id": "sub_44f91a20...",
+    "ec8a_sha256": 
+"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "anomaly_flags": [],
+    "verification_status": "SUBMITTED"
+  }
+}
+2.4 Desk Clerk Verification & Situation Room Endpoints
+Method & Endpoint Allowed Roles Contract & Side Effects
+GET /api/v1/clerk/queue?
+lga_id=8
+CLERK , ADMIN Returns FIFO list of SUBMITTED  results with 15-
+minute presigned R2 URLs for visual Form EC8A
+inspection.
+PATCH
+/api/v1/clerk/submissions/:
+id/verify
+CLERK , ADMIN Body: {"decision":
+"VERIFIED"|"REJECTED_UNCLEAR"|"FLAGGED_
+DISPUTE", "notes": "..."} . Updates Redis
+PVT cache, broadcasts WS event, or sends re-
+upload SMS to agent.
+GET
+/api/v1/dashboard/summary
+EXEC ,
+LGA_CMD ,
+ADMIN
+Reads pre-aggregated JSON from Redis key
+pvt:zone:summary  (< 20ms latency). Returns
+12-LGA map states, PVT vs. IReV totals, and
+incident counts.
+Decidido Limited — Daura Command Technical Requirements, API & Database Specification (v1.0) Page 5 of 9
+===== PAGE 6 =====
+Method & Endpoint Allowed Roles Contract & Side Effects
+GET
+/api/v1/irev/reconciliation
+s?
+status=DISCREPANCY_CRITICA
+L
+LEGAL , EXEC ,
+ADMIN
+Returns mismatched PUs with side-by-side
+presigned URLs (Agent EC8A vs. IReV snapshot),
+SHA-256 hashes, and party-by-party variance JSON.
+POST /api/v1/legal/export-
+dossier
+LEGAL , ADMIN Enqueues BullMQ job to compile Ward/LGA PDF +
+ZIP evidence bundle with Section 84 hash manifest;
+notifies user via WS when download URL is ready.
+3. Real-Time WebSocket & Third-Party Integrations
+3.1 Situation Room WebSocket Events (Socket.io)
+Clients authenticate during handshake via JWT and join scoped rooms ( zone:daura , lga:20-08 ,
+ward:20-08-01 , desk:incidents ):
+pvt:updated  — Emitted whenever a clerk verifies a PU result or IReV reconciliation updates;
+carries incremental LGA and Zone vote deltas.
+incident:created  / incident:updated  — Pushes new SOS alerts with GPS coordinates and
+severity to the Incident Command Board and triggers an audible alert on CRITICAL  severity.
+irev:discrepancy  — Fires immediately when the Python worker detects a vote variance or an
+overwritten IReV file hash ( is_overwrite = true ).
+3.2 Africa’s Talking & Termii Offline Gateway Integration
+Inbound SMS Webhook ( POST /api/v1/webhooks/sms/africastalking ): Accepts form-
+encoded payload ( from , to , text , date , id ). Validates from  against the
+users.phone_e164  whitelist, parses IN  / RES  / SOS  commands, writes to Postgres, and
+dispatches an automated confirmation SMS via Africa’s Talking (falling back to Termii if primary
+gateway returns HTTP 5xx).
+Interactive USSD Webhook ( POST /api/v1/webhooks/ussd/africastalking ): Stateless menu
+router reading sessionId , phoneNumber , and text  (asterisk-delimited user inputs). Returns
+CON ...  for next menu prompt or END ...  upon saving check-in/tally to Postgres.
+3.3 INEC IReV Sync & Dual-OCR Microservice Integration
+Isolation Rule: The Python IReV service never touches the Field Write API. It writes snapshots
+directly to Cloudflare R2 and commits reconciliation rows to PostgreSQL, then publishes a Redis
+Pub/Sub message ( channel:irev_events ) consumed by the Command Read API to refresh
+dashboards.
+Decidido Limited — Daura Command Technical Requirements, API & Database Specification (v1.0) Page 6 of 9
+===== PAGE 7 =====
+Activation Trigger: Super Admin posts the live 2027 Senatorial Election ID to POST
+/api/v1/admin/irev/activate , storing irev_election_id  in Redis and waking the Celery Beat
+scheduler.
+Polling & Hashing Flow: Celery workers iterate over the 128 pre-mapped
+wards.irev_ward_object_id  records every 60–120 seconds (with random jitter). For each PU
+document URL returned, the worker downloads the binary, computes sha256 , compares against
+the latest irev_snapshots.file_sha256 , and skips if unchanged. If new or modified, it uploads
+to R2 ( irev/<pu_code>/<timestamp>.jpg ) and dispatches the Dual-OCR task.
+Dual-OCR Consensus: Task sends the deskewed image asynchronously to Model A (Gemini
+Vision structured JSON output) and Model B (Azure Document Intelligence). If
+accredited_voters  and all party scores match 100%, ocr_consensus = true  and
+reconciliation runs automatically against agent_submissions . Otherwise, the record is flagged for
+Clerk Manual Transcription.
+4. Production Database Schema (PostgreSQL 16 + PostGIS)
+Execute the following DDL migration to initialize the Daura Command relational schema, spatial
+columns, integrity constraints, and high-throughput indexes.
+Decidido Limited — Daura Command Technical Requirements, API & Database Specification (v1.0) Page 7 of 9
+===== PAGE 8 =====
+-- Enable required extensions
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+CREATE EXTENSION IF NOT EXISTS "postgis";
+-- Custom Enumerated Types
+CREATE TYPE user_role AS ENUM (
+    'PU_AGENT', 'WARD_SUP', 'LGA_CMD', 'CLERK', 'INCIDENT_OPS', 'LEGAL', 'EXEC', 
+'ADMIN'
+);
+CREATE TYPE ingest_channel AS ENUM ('PWA', 'SMS', 'USSD');
+CREATE TYPE verification_state AS ENUM (
+    'SUBMITTED', 'VERIFIED', 'REJECTED_UNCLEAR', 'FLAGGED_DISPUTE', 'SUPERSEDED'
+);
+CREATE TYPE reconciliation_state AS ENUM (
+    'MATCHED', 'AGENT_AHEAD', 'IREV_AHEAD', 'DISCREPANCY_CRITICAL', 
+'IREV_UNREADABLE', 'PENDING_OCR_REVIEW'
+);
+CREATE TYPE incident_severity AS ENUM ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL');
+CREATE TYPE incident_status AS ENUM ('OPEN', 'DISPATCHED', 'RESOLVED');
+-- 1. Electoral Geography Hierarchy (Katsina State Code 20 — Daura Zone)
+CREATE TABLE lgas (
+    id SERIAL PRIMARY KEY,
+    code VARCHAR(10) UNIQUE NOT NULL,            -- e.g., '20/08'
+    name VARCHAR(100) NOT NULL,                  -- e.g., 'DAURA'
+    federal_constituency VARCHAR(120) NOT NULL,
+    geom GEOMETRY(MultiPolygon, 4326)
+);
+CREATE TABLE wards (
+    id SERIAL PRIMARY KEY,
+    lga_id INT NOT NULL REFERENCES lgas(id) ON DELETE RESTRICT,
+    code VARCHAR(15) UNIQUE NOT NULL,            -- e.g., '20/08/01'
+    name VARCHAR(120) NOT NULL,
+    irev_ward_object_id VARCHAR(64)
+);
+CREATE TABLE polling_units (
+    pu_code VARCHAR(20) PRIMARY KEY,             -- e.g., '20/08/01/001'
+    ward_id INT NOT NULL REFERENCES wards(id) ON DELETE RESTRICT,
+    lga_id INT NOT NULL REFERENCES lgas(id) ON DELETE RESTRICT,
+    name VARCHAR(255) NOT NULL,
+    registered_voters INT NOT NULL DEFAULT 0 CHECK (registered_voters >= 0),
+    irev_pu_object_id VARCHAR(64),
+    location GEOMETRY(Point, 4326)
+);
+-- 2. Personnel & Device Whitelist
+CREATE TABLE users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    full_name VARCHAR(150) NOT NULL,
+    phone_e164 VARCHAR(20) UNIQUE NOT NULL,
+    role user_role NOT NULL,
+    assigned_pu_code VARCHAR(20) REFERENCES polling_units(pu_code),
+    assigned ward id INT REFERENCES wards(id),
+Decidido Limited — Daura Command Technical Requirements, API & Database Specification (v1.0) Page 8 of 9
+===== PAGE 9 =====
+5. Redis Keyspace & Caching Strategy
+Redis Key Pattern Data Type / TTL Usage & Invalidation Trigger
+pvt:zone:summary JSON String /
+10s
+Pre-aggregated Zone & 12-LGA totals (Agent PVT vs.
+IReV Tally). Recomputed asynchronously on every clerk
+verification or IReV reconciliation commit.
+config:irev_election_id String /
+Persistent
+Holds the active 2027 Katsina North Senatorial Election
+ID polled by Celery workers.
+idemp:<uuid> String / 24h Caches HTTP response body for retried Field PWA
+requests to guarantee fast idempotent responses.
+ussd:sess:<sessionId> Hash / 5m Tracks multi-step USSD menu state for agents
+submitting tallies from basic feature phones.
+Decidido Limited — Daura Command Technical Requirements, API & Database Specification (v1.0) Page 9 of 9

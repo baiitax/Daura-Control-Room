@@ -1,0 +1,35 @@
+{
+  "name": "@daura/command-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Daura Command Situation Room dashboard — Next.js App Router, Tailwind, shadcn/ui, MapLibre 12-LGA map, Recharts, Socket.io (PRD Module 5)",
+  "license": "UNLICENSED",
+  "scripts": {
+    "dev": "next dev -p 3001",
+    "build": "next build",
+    "typecheck": "tsc --noEmit",
+    "start": "next start -p 3001",
+    "clean": "rm -rf .next"
+  },
+  "dependencies": {
+    "@daura/shared-types": "workspace:*",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.93.0",
+    "next": "^15.5.31",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3",
+    "socket.io-client": "^4.8.4",
+    "tailwind-merge": "^3.7.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3"
+  }
+}
