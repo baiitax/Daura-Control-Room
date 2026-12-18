@@ -17,7 +17,9 @@ import {
   type PresignResponse,
   type ResultCommitRequest,
   type ResultCommitResponse,
+  type MilestoneEventType,
   type MySubmissionsResponse,
+  type PuStatusEventsResponse,
   type SosRequest,
   type SosResponse,
   type VerificationState,
@@ -637,6 +639,47 @@ export class FieldService {
         verified_at: iso(row.verified_at),
         client_timestamp: iso(row.client_timestamp),
         server_timestamp: iso(row.server_timestamp) as string,
+      })),
+      total: rows.rowCount ?? 0,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // GET /field/status — server-derived milestones (PWA P2-13). Local
+  // localStorage stays the source while offline; on connect the client
+  // unions these rows in so a device rebind (wiped storage) still renders
+  // the checklist — and supervisors see the same truth.
+  // -------------------------------------------------------------------------
+  async statusEvents(user: AuthenticatedUser): Promise<PuStatusEventsResponse> {
+    if (!user.pu_code) {
+      throw new ForbiddenException({
+        code: 'NO_PU_BINDING',
+        message: 'Account is not bound to a polling unit',
+      });
+    }
+    const rows = await this.pool.query<{
+      event_type: MilestoneEventType;
+      client_timestamp: Date | null;
+      server_timestamp: Date;
+      turnout_estimate: number | null;
+    }>(
+      // One row per milestone — the earliest occurrence (the checklist
+      // renders at most these five ticks; DISTINCT ON uses idx_pse_type).
+      `SELECT DISTINCT ON (event_type)
+              event_type, client_timestamp, server_timestamp, turnout_estimate
+         FROM pu_status_events
+        WHERE pu_code = $1
+        ORDER BY event_type, server_timestamp ASC`,
+      [user.pu_code],
+    );
+    const iso = (value: Date | null): string | null =>
+      value === null ? null : new Date(value).toISOString();
+    return {
+      items: rows.rows.map((row) => ({
+        event_type: row.event_type,
+        client_timestamp: iso(row.client_timestamp),
+        server_timestamp: new Date(row.server_timestamp).toISOString(),
+        turnout_estimate: row.turnout_estimate,
       })),
       total: rows.rowCount ?? 0,
     };

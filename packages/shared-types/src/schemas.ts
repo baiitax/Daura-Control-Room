@@ -525,6 +525,28 @@ export type MySubmission = z.infer<typeof mySubmissionSchema>;
 export type MySubmissionsResponse = z.infer<typeof mySubmissionsResponseSchema>;
 
 // ---------------------------------------------------------------------------
+// GET /api/v1/field/status — server-derived milestone events (PWA P2-13)
+// ---------------------------------------------------------------------------
+
+/** One persisted PU milestone (device-rebind recovery + supervisor view). */
+export const puStatusEventSchema = z.object({
+  event_type: milestoneEventTypeSchema,
+  client_timestamp: isoDateTimeSchema.nullable(),
+  server_timestamp: isoDateTimeSchema,
+  turnout_estimate: z.number().int().nullable(),
+});
+
+export const puStatusEventsResponseSchema = z.object({
+  items: z.array(puStatusEventSchema),
+  total: z.number().int().min(0),
+});
+
+export type PuStatusEvent = z.infer<typeof puStatusEventSchema>;
+export type PuStatusEventsResponse = z.infer<
+  typeof puStatusEventsResponseSchema
+>;
+
+// ---------------------------------------------------------------------------
 // Standard response envelope (TRD §2)
 // ---------------------------------------------------------------------------
 

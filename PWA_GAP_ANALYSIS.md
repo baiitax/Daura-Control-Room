@@ -162,6 +162,24 @@ loop beyond mere delivery.
 > adjudicates (a stale register must not stop an election-day submission).
 > Screenshots: `shots/p2-{keypad-full,warning,camera}.png`.
 
+> **STATUS 2026-12-17 (late night): P2-9 … P2-13 ALL FIXED & VERIFIED — `shots/p2_batch2.py`
+> 16/16 PASS** (regressions green: P1-3/4 19/19, P1-5 17/17, P2-6/7/8 18/18; typecheck 6/6).
+> **P2-9**: opening the result form clears `daura.result.done` (fresh entry session) and
+> renders the **Last submitted** strip from the P1-4 receipt (figures · time); the home
+> checklist flips back to "Awaiting upload" while the new submission sits in the outbox.
+> **P2-10**: `navigator.wakeLock` requested while the home screen has a session (re-armed
+> on `visibilitychange` → visible, released on hide/unmount); headless denies it
+> (`NotAllowedError` → `data-wake-lock="denied"`), real devices hold the screen awake.
+> **P2-11**: the weak-signal tap reads the outbox — a pending `result` row pre-fills the
+> RES body from its own figures (`RES <acc> <p1 p2 p3> <lp+others> <rej>`), otherwise the
+> classic `IN <pu>`; observable at `document.documentElement.dataset.weakSms`.
+> **P2-12**: secondary labels bumped to slate-600/700 (the gate asserts Tailwind v4's
+> oklch values on home + result); only the pending `○` dot stays lighter on purpose.
+> **P2-13**: `GET /api/v1/field/status` (capability `field:check_in`) returns one earliest
+> row per `pu_status_event_type`; the checklist unions server rows with local ticks —
+> local preferred, so offline and device-rebind both keep working.
+> Screenshots: `shots/p2-{daylight-home,last-submitted}.png`.
+
 | # | Gap (spec source) | Upgrade |
 |---|---|---|
 | P2-6 | **Guided camera overlay is text-only** — App Flow §2.2 wants a rectangular alignment frame in the viewfinder + preview step | Draw the four-corner frame over a `getUserMedia` preview (or at minimum over the captured preview), prompt already exists |
@@ -207,6 +225,7 @@ the earlier dashboard EADDRINUSE incident. Add to `infra/runbooks/go-live-checkl
 3. ~~**P1-4 server half**~~ ✅ done 2026-12-17 (`GET /field/submissions/mine`, RBAC 200/403/401).
 4. ~~**P1-5 offline nav hardening**~~ ✅ done 2026-12-17 (`daura-rsc` flight cache, 17/17 E2E).
 5. ~~**P2 batch (6, 7, 8 — highest field value)**~~ ✅ done 2026-12-17 (`shots/p2_result_ux.py` 18/18); P2-9…P2-13 remain as capacity allows.
+6. ~~**P2-9 … P2-13 (field-day polish)**~~ ✅ done 2026-12-17 (`shots/p2_batch2.py` 16/16).
 6. P3 items on the roadmap; add the restart rule to the go-live checklist now.
 
 **Audit artifacts:** `shots/pwa_audit.py` (re-runnable), `shots/pwa-audit-{login,home,result,offline}.png`,

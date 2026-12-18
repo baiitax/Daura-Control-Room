@@ -112,6 +112,7 @@ export const STRINGS = {
     // submission receipt (P1-4)
     receiptTitle: 'Submitted to HQ',
     receiptNoFlags: 'No anomaly flags',
+    lastSubmitted: 'Last submitted',
     copyHash: 'Copy hash',
     copied: 'Copied',
     statusSUBMITTED: 'Awaiting clerk',
@@ -207,6 +208,7 @@ export const STRINGS = {
     // submission receipt (P1-4)
     receiptTitle: 'An tura zuwa HQ',
     receiptNoFlags: 'Babu alaman ba ladi',
+    lastSubmitted: 'Ƙarshe da aka tura',
     copyHash: 'Kwafa hash',
     copied: 'An kwafa',
     statusSUBMITTED: 'A jiran na\u0161ura',

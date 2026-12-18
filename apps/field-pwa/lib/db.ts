@@ -95,3 +95,22 @@ export async function latestReceipt(): Promise<Receipt | null> {
   const receipt = await db.receipts.orderBy('submitted_at').last();
   return receipt ?? null;
 }
+
+/**
+ * Newest result row still waiting on the wire (P2-11): the weak-signal
+ * badge prefills `RES …` from these figures instead of a bare `IN <pu>`
+ * when the agent's unsent payload is a result, not a check-in.
+ */
+export async function latestUnsentResult(): Promise<OutboxItem | null> {
+  const rows = await db.outbox
+    .where('kind')
+    .equals('result')
+    .and(
+      (item) =>
+        item.state === 'pending' ||
+        item.state === 'syncing' ||
+        item.state === 'failed',
+    )
+    .sortBy('ts');
+  return rows.at(-1) ?? null;
+}

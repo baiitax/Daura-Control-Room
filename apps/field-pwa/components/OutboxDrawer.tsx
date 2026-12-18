@@ -56,7 +56,7 @@ export function OutboxDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-3 text-sm font-bold text-slate-500 underline"
+            className="min-h-[44px] px-3 text-sm font-bold text-slate-700 underline"
           >
             {t('close')}
           </button>
@@ -77,7 +77,7 @@ export function OutboxDrawer({
                 <span className="text-sm font-extrabold text-[#dc2626]">
                   {kindLabel(item.kind)}
                 </span>
-                <span className="text-xs font-semibold text-slate-500">
+                <span className="text-xs font-semibold text-slate-600">
                   {new Date(item.ts).toLocaleTimeString([], {
                     hour: '2-digit',
                     minute: '2-digit',

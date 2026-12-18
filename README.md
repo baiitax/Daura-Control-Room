@@ -110,6 +110,7 @@ Test accounts seeded for every RBAC role (`PU_AGENT`, `WARD_SUP`, `LGA_CMD`,
 | Commit receipt + `GET /field/submissions/mine` (P1-4) | ✅ receipt persisted before outbox delete; home card shows time, figures, SHA-256 tap-to-copy, status chip, anomaly flags; `mine` endpoint own-PU scoped, agent-only (`field:submit_result`), clerk verdict surfaced |
 | Offline navigation robustness (P1-5) | ✅ `daura-rsc` NetworkFirst cache for App Router `?_rsc=` flights (`ignoreVary` — RSC sends `Vary: next-router-state-tree`); offline forward client navs stay in-SPA with zero document requests, offline back lands on the SW document fallback; E2E `shots/p1_offline_nav.py` **17/17** |
 | Result-entry UX batch (P2-6/7/8) | ✅ guided camera overlay (live viewfinder, four-corner frame, preview-before-compress, gallery fallback) · ≥52 px keypad for the primary figures (`inputMode=none`) · Accredited > Registered live warning (non-blocking; server flags `ACCREDITATION_ANOMALY`) · E2E `shots/p2_result_ux.py` **18/18** |
+| Field-day polish batch (P2-9…P2-13) | ✅ result-done reset + last-submitted strip · wake lock while session valid · weak-signal SMS prefill from outbox contents (`RES …` vs `IN <pu>`) · slate-600/700 daylight contrast · server-derived milestones via `GET /field/status` · E2E `shots/p2_batch2.py` **16/16** |
 
 See **`BUILD_TRACKER.md`** for the full PRD/TRD/App-Flow deliverable matrix,
 invariants (I-1…I-10), open decisions (D-1…D-8), and the phase plan.

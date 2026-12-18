@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { readSession, type Session } from '@/lib/session';
-import { newClientEventId } from '@/lib/db';
+import { newClientEventId, latestReceipt, type Receipt } from '@/lib/db';
 import { enqueueAndFlush } from '@/lib/sync';
 import { compressForUpload, formatKb } from '@/lib/compress';
 import { buildResSms, openSmsComposer } from '@/lib/sms';
@@ -74,6 +74,7 @@ export default function ResultPage() {
   const [toast, setToast] = useState<string | null>(null);
   const [keypadFor, setKeypadFor] = useState<PrimaryKey | null>(null);
   const [camOpen, setCamOpen] = useState(false);
+  const [lastReceipt, setLastReceipt] = useState<Receipt | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -83,6 +84,10 @@ export default function ResultPage() {
       return;
     }
     setSession(stored);
+    // P2-9: opening the form starts a NEW entry session — the checklist's
+    // "done" flag clears here and re-sets on the next successful queue.
+    window.localStorage.removeItem('daura.result.done');
+    void latestReceipt().then((row) => setLastReceipt(row));
   }, [router]);
 
   const accredited = num(figures.accredited);
@@ -211,7 +216,7 @@ export default function ResultPage() {
 
   if (!session) {
     return (
-      <main className="flex min-h-dvh items-center justify-center text-slate-500">
+      <main className="flex min-h-dvh items-center justify-center text-slate-600">
         …
       </main>
     );
@@ -224,14 +229,14 @@ export default function ResultPage() {
           <button
             type="button"
             onClick={() => router.replace('/')}
-            className="text-sm font-semibold text-slate-500 underline"
+            className="text-sm font-semibold text-slate-600 underline"
           >
             ← {t('checklistTitle')}
           </button>
           <h1 className="text-lg font-extrabold text-[#0f172a]">
             {t('resultTitle')}
           </h1>
-          <p className="text-xs font-semibold text-slate-500">
+          <p className="text-xs font-semibold text-slate-600">
             {session.agent.assigned_pu.pu_code}
           </p>
         </div>
@@ -239,9 +244,29 @@ export default function ResultPage() {
       </header>
 
       <section className="flex-1 px-4 py-4">
+        {/* P2-9: what was last submitted (P1-4 receipt, local-first) */}
+        {lastReceipt && (
+          <div
+            data-testid="last-submitted"
+            className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3"
+          >
+            <p className="text-xs font-bold uppercase tracking-wide text-[#0f4c3a]">
+              {t('lastSubmitted')}
+            </p>
+            <p className="mt-1 text-sm font-semibold text-[#0f172a]">
+              {lastReceipt.figures.accredited} · {lastReceipt.figures.valid} ·{' '}
+              {lastReceipt.figures.rejected} ·{' '}
+              {new Date(lastReceipt.submitted_at).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </p>
+          </div>
+        )}
+
         {/* Registered voters — read-only from the register */}
         <div className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-3">
-          <p className="text-xs font-bold tracking-wide text-slate-500 uppercase">
+          <p className="text-xs font-bold tracking-wide text-slate-700 uppercase">
             {t('registered')}
           </p>
           <p className="text-xl font-extrabold text-[#0f172a]">
@@ -264,7 +289,7 @@ export default function ResultPage() {
                     : 'border-slate-200'
                 }`}
               >
-                <span className="text-xs font-bold text-slate-500">
+                <span className="text-xs font-bold text-slate-700">
                   {field.label}
                 </span>
                 <input

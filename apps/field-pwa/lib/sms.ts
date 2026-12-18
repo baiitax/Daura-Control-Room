@@ -32,6 +32,28 @@ export function buildCheckInSms(puCode: string): string {
   return `IN ${puCode}`;
 }
 
+/**
+ * P2-11: compose `RES …` straight from an unsent outbox payload (the
+ * weak-signal tap must prefill whatever is actually stuck, not always IN).
+ */
+export function buildResSmsFromPayload(payload: Record<string, unknown>): string {
+  const scores = (payload.party_scores ?? {}) as Record<string, unknown>;
+  const n = (value: unknown): number => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : 0;
+  };
+  return buildResSms({
+    accredited: n(payload.accredited_voters),
+    valid: n(payload.valid_votes),
+    rejected: n(payload.rejected_votes),
+    apc: n(scores.APC),
+    pdp: n(scores.PDP),
+    nnpp: n(scores.NNPP),
+    lp: n(scores.LP),
+    others: n(scores.OTHERS),
+  });
+}
+
 /** Opens the device SMS composer with the coded message pre-filled. */
 export function openSmsComposer(body: string): void {
   const uri = `sms:?&body=${encodeURIComponent(body)}`;

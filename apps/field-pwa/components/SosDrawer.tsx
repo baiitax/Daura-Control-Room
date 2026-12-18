@@ -191,7 +191,7 @@ export function SosDrawer({ open, onClose }: { open: boolean; onClose: () => voi
             {recording ? t('stopRecording') : t('sosVoice')}
           </button>
         </div>
-        <div className="mt-2 flex flex-wrap gap-3 text-xs font-semibold text-slate-500" aria-live="polite">
+        <div className="mt-2 flex flex-wrap gap-3 text-xs font-semibold text-slate-600" aria-live="polite">
           {photoKb !== null && <span>📷 {t('ready', photoKb)}</span>}
           {audio !== null && !recording && <span>🎙 ✓</span>}
           {recording && <span className="text-[#dc2626]">{t('recording')}</span>}

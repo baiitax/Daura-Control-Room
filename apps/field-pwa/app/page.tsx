@@ -15,11 +15,12 @@ import {
   getSyncSnapshot,
 } from '@/lib/sync';
 import { refreshReceiptFromServer } from '@/lib/receipts';
+import { api } from '@/lib/api';
 import { useT, useI18n, type StringKey } from '@/lib/i18n';
 import { LangToggle } from '@/components/LangToggle';
 import { SyncBadge } from '@/components/SyncBadge';
 import { SosDrawer } from '@/components/SosDrawer';
-import type { MilestoneEventType } from '@daura/shared-types';
+import type { MilestoneEventType, PuStatusEventsResponse } from '@daura/shared-types';
 
 const MILESTONES: { event: MilestoneEventType; labelKey: StringKey }[] = [
   { event: 'CHECK_IN', labelKey: 'checkIn' },
@@ -121,6 +122,100 @@ export default function HomePage() {
     };
   }, []);
 
+  // P2-10: keep the screen awake while the agent is on the home screen
+  // (outdoor election-day use); re-acquire on return, release on hide and
+  // unmount. Unsupported/denied environments are recorded on <html> for
+  // diagnostics (headless CI lands on "denied", real devices hold).
+  useEffect(() => {
+    if (!session) return;
+    const doc = document.documentElement;
+    let sentinel: WakeLockSentinel | null = null;
+    let alive = true;
+
+    async function acquire() {
+      if (!('wakeLock' in navigator)) {
+        doc.dataset.wakeLock = 'unsupported';
+        return;
+      }
+      try {
+        const lock = await navigator.wakeLock.request('screen');
+        if (!alive) {
+          void lock.release().catch(() => undefined);
+          return;
+        }
+        sentinel = lock;
+        doc.dataset.wakeLock = 'held';
+        lock.addEventListener('release', () => {
+          if (doc.dataset.wakeLock === 'held') doc.dataset.wakeLock = 'released';
+        });
+      } catch {
+        doc.dataset.wakeLock = 'denied';
+      }
+    }
+
+    function onVisibility() {
+      if (document.visibilityState === 'visible') {
+        void acquire();
+      } else if (sentinel) {
+        void sentinel.release().catch(() => undefined);
+        sentinel = null;
+      }
+    }
+
+    void acquire();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      alive = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      void sentinel?.release().catch(() => undefined);
+      delete doc.dataset.wakeLock;
+    };
+  }, [session]);
+
+  // P2-13: on connect, union the server's pu_status_events into the
+  // checklist. Local storage remains the source while offline; the server
+  // fills any gap (a device rebind wipes localStorage — the ticks come
+  // back from the server, and supervisors read the same rows).
+  useEffect(() => {
+    if (!ready || !session) return;
+    let alive = true;
+    const merge = () => {
+      if (!navigator.onLine) return;
+      void api<PuStatusEventsResponse>('/api/v1/field/status', {
+        method: 'GET',
+      })
+        .then((data) => {
+          if (!alive) return;
+          const current = readMilestones();
+          const merged = { ...current };
+          for (const item of data.items) {
+            if (!merged[item.event_type]) {
+              merged[item.event_type] = item.server_timestamp;
+            }
+          }
+          if (Object.keys(merged).length !== Object.keys(current).length) {
+            window.localStorage.setItem(
+              MILESTONE_STATE_KEY,
+              JSON.stringify(merged),
+            );
+            setMilestones(merged);
+          }
+        })
+        .catch(() => undefined);
+    };
+    merge();
+    let prevConfirmed = false;
+    const unsubscribe = subscribeSync(() => {
+      const snapshot = getSyncSnapshot();
+      if (snapshot.confirmed && !prevConfirmed) merge();
+      prevConfirmed = snapshot.confirmed;
+    });
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, [ready, session]);
+
   const showToast = useCallback((message: string) => {
     setToast(message);
     window.setTimeout(() => setToast(null), 2600);
@@ -217,7 +312,7 @@ export default function HomePage() {
 
   if (!ready || !session) {
     return (
-      <main className="flex min-h-dvh items-center justify-center text-slate-500">
+      <main className="flex min-h-dvh items-center justify-center text-slate-600">
         …
       </main>
     );
@@ -234,7 +329,7 @@ export default function HomePage() {
             <p className="truncate text-lg font-extrabold text-[#0f172a]">
               {pu.pu_code}
             </p>
-            <p className="truncate text-xs font-semibold text-slate-500">
+            <p className="truncate text-xs font-semibold text-slate-600">
               {pu.pu_name} · {pu.ward_name} · {pu.lga_name}
             </p>
           </div>
@@ -245,7 +340,7 @@ export default function HomePage() {
           <button
             type="button"
             onClick={logout}
-            className="text-xs font-semibold text-slate-400 underline"
+            className="text-xs font-semibold text-slate-600 underline"
           >
             {t('logout')}
           </button>
@@ -254,7 +349,7 @@ export default function HomePage() {
 
       {/* Checklist */}
       <section className="flex-1 px-4 py-4">
-        <h2 className="mb-3 text-sm font-bold tracking-wide text-slate-500 uppercase">
+        <h2 className="mb-3 text-sm font-bold tracking-wide text-slate-700 uppercase">
           {t('checklistTitle')}
         </h2>
         <ul className="space-y-3">
@@ -282,7 +377,7 @@ export default function HomePage() {
                       ✓ {new Date(doneAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
                   ) : (
-                    <span className="text-xs font-semibold text-slate-400">
+                    <span className="text-xs font-semibold text-slate-500">
                       {busyEvent === entry.event ? '…' : '○'}
                     </span>
                   )}
@@ -422,7 +517,7 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={() => setMiddayOpen(false)}
-                className="min-h-[52px] flex-1 rounded-xl border border-slate-300 font-bold text-slate-500"
+                className="min-h-[52px] flex-1 rounded-xl border border-slate-300 font-bold text-slate-700"
               >
                 {t('cancel')}
               </button>

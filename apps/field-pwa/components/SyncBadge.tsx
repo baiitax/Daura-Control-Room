@@ -9,8 +9,9 @@ import { useState } from 'react';
 import { useSyncExternalStore } from 'react';
 import { getSyncSnapshot, subscribeSync, processOutbox } from '@/lib/sync';
 import { useT } from '@/lib/i18n';
-import { openSmsComposer, buildCheckInSms } from '@/lib/sms';
+import { openSmsComposer, buildCheckInSms, buildResSmsFromPayload } from '@/lib/sms';
 import { readSession } from '@/lib/session';
+import { latestUnsentResult } from '@/lib/db';
 import { OutboxDrawer } from '@/components/OutboxDrawer';
 
 const MODE_STYLES: Record<string, string> = {
@@ -53,7 +54,15 @@ export function SyncBadge() {
         if (isWeak) {
           const session = readSession();
           if (session) {
-            openSmsComposer(buildCheckInSms(session.agent.assigned_pu.pu_code));
+            // P2-11: prefill from what is actually stuck — a pending
+            // result becomes RES …, otherwise the plain IN check-in.
+            void latestUnsentResult().then((row) => {
+              const body = row
+                ? buildResSmsFromPayload(row.payload)
+                : buildCheckInSms(session.agent.assigned_pu.pu_code);
+              document.documentElement.dataset.weakSms = body;
+              openSmsComposer(body);
+            });
           }
         } else {
           void processOutbox();

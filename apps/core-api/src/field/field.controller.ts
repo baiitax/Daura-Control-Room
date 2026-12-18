@@ -101,6 +101,17 @@ export class FieldController {
     return this.field.mySubmissions(user);
   }
 
+  /**
+   * GET /api/v1/field/status — the PU's persisted milestone events
+   * (PWA P2-13: device-rebind recovery + supervisor-visible checklist).
+   * Scoped to the caller's bound pu_code; check_in is the agent capability.
+   */
+  @Get('status')
+  @Capabilities('field:check_in')
+  statusEvents(@CurrentUser() user: AuthenticatedUser) {
+    return this.field.statusEvents(user);
+  }
+
   /** POST /api/v1/field/sos — one-tap incident alert (PRD FR-1.5). */
   @Post('sos')
   @Capabilities('field:sos')
