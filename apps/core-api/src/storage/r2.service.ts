@@ -1,5 +1,6 @@
 import { Global, Injectable, Module } from '@nestjs/common';
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
@@ -56,6 +57,22 @@ export class R2Service {
       this.client,
       new GetObjectCommand({ Bucket: this.bucket, Key: key }),
       { expiresIn: env.signedUrlTtlSec },
+    );
+  }
+
+  /** Content-Length probe — lets commit reject oversized uploads BEFORE
+   *  buffering the object (SEC-02 red-team: hashObject DoS). */
+  async headObject(key: string): Promise<{ contentLength: number }> {
+    const res = await this.client.send(
+      new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+    return { contentLength: res.ContentLength ?? 0 };
+  }
+
+  /** Sweep an oversized/abused object at commit time. */
+  async deleteObject(key: string): Promise<void> {
+    await this.client.send(
+      new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
     );
   }
 

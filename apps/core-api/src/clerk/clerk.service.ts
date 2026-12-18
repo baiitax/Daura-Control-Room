@@ -249,6 +249,12 @@ export class ClerkService {
       afterState: { decision: dto.decision, notes: dto.notes ?? null },
     });
 
+    // WF-01 (red-team): the reconciliation basis row just changed state —
+    // queue a recompute so the Legal hub never shows a stale verdict.
+    await this.redis
+      .sadd(redisKeys.irevRecompute(), puCode)
+      .catch(() => undefined);
+
     // TRD §2.4 side effects: PVT cache invalidation + WS broadcast.
     const deltas = await this.pvtDeltas(lgaCode);
     await this.redis.del(redisKeys.pvtZoneSummary());

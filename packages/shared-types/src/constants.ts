@@ -52,6 +52,9 @@ export const redisKeys = {
   idempotency: (uuid: string) => `idem:${uuid}`,
   ussdSession: (sessionId: string) => `ussd:sess:${sessionId}`,
   lgaTally: (lgaCode: string) => `pvt:lga:${lgaCode.replace('/', '-')}`,
+  /** Dirty-set of PUs whose reconciliation must recompute (WF-01): core-api
+   *  SADDs on verify/commit, irev-worker beat drains via SPOP. */
+  irevRecompute: () => 'irev:recompute',
 } as const;
 
 /** Pub/Sub channel published by the Python IReV worker (TRD §3.3). */

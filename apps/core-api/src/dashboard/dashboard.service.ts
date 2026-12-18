@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import type { Pool } from 'pg';
 import type Redis from 'ioredis';
 import type {
@@ -10,6 +10,7 @@ import type {
   ZonePartyTally,
 } from '@daura/shared-types';
 import { redisKeys } from '@daura/shared-types';
+import type { AuthenticatedUser } from '../common/guards/tokens';
 import { PG_POOL } from '../db/pg.module';
 import { REDIS_CLIENT } from '../db/redis.module';
 import { R2Service } from '../storage/r2.service';
@@ -45,11 +46,11 @@ export class DashboardService {
   ) {}
 
   async summary(
-    role: string,
+    user: AuthenticatedUser,
     lgaCodeFromQuery: string | undefined,
   ): Promise<DashboardSummary> {
-    if (role === 'LGA_CMD') {
-      const own = await this.ownLga(lgaCodeFromQuery);
+    if (user.role === 'LGA_CMD') {
+      const own = await this.ownLga(lgaCodeFromQuery, user.sub);
       const cacheKey = `${redisKeys.lgaTally(own.code)}:summary`;
       const cached = await this.redis.get(cacheKey);
       if (cached) return JSON.parse(cached) as DashboardSummary;
@@ -70,25 +71,28 @@ export class DashboardService {
     return zone;
   }
 
+  /**
+   * SEC-01 (red-team): the requested `lga_code` MUST match the *caller's*
+   * own assignment — never any commander's. `callerId` is the JWT `sub`.
+   */
   private async ownLga(
     requested: string | undefined,
+    callerId: string,
   ): Promise<{ id: number; code: string }> {
     const { rows } = await this.pool.query<{ id: number; code: string }>(
       `SELECT l.id, l.code FROM lgas l
          JOIN users u ON u.assigned_lga_id = l.id
-        WHERE u.role = 'LGA_CMD' AND u.assigned_lga_id IS NOT NULL
-          AND ($1::text IS NULL OR l.code = $1)
-        LIMIT 1`,
-      [requested ?? null],
+        WHERE u.id = $1
+          AND u.role = 'LGA_CMD'
+          AND u.assigned_lga_id IS NOT NULL
+          AND ($2::text IS NULL OR l.code = $2)`,
+      [callerId, requested ?? null],
     );
     if (!rows[0]) {
-      // Fall back to any assignment match on code (multi-commander zones).
-      const { rows: byCode } = await this.pool.query<{
-        id: number;
-        code: string;
-      }>('SELECT id, code FROM lgas WHERE code = $1', [requested ?? '']);
-      if (!byCode[0]) throw Object.assign(new Error('no LGA scope'), { status: 403 });
-      return byCode[0];
+      throw new ForbiddenException({
+        code: 'SCOPE_DENIED',
+        message: 'lga_code is outside your assigned LGA',
+      });
     }
     return rows[0];
   }
@@ -224,10 +228,15 @@ export class DashboardService {
                    ORDER BY pu_code, discovered_at DESC
                 ) latest, jsonb_each_text(latest.ocr_party_scores) e(k, v)
                 WHERE v ~ '^[0-9]+$'), 0)::text AS irev_votes,
-              (SELECT count(*) FROM reconciliations r
-                 JOIN polling_units p ON p.pu_code = r.pu_code
-                WHERE p.lga_id = l.id
-                  AND r.state = 'DISCREPANCY_CRITICAL')::text AS critical,
+              (SELECT count(*) FROM (
+                 SELECT DISTINCT ON (r.pu_code) r.state, r.resolved_at
+                   FROM reconciliations r
+                   JOIN polling_units p ON p.pu_code = r.pu_code
+                  WHERE p.lga_id = l.id
+                  ORDER BY r.pu_code, r.computed_at DESC
+               ) latest
+                WHERE latest.state = 'DISCREPANCY_CRITICAL'
+                  AND latest.resolved_at IS NULL)::text AS critical,
               (SELECT count(*) FROM incidents i
                 WHERE i.lga_id = l.id AND i.status <> 'RESOLVED')::text
                   AS open_incidents
@@ -272,12 +281,12 @@ export class DashboardService {
    * its own LGA only — same isolation rule as `summary`.
    */
   async kpis(
-    role: string,
+    user: AuthenticatedUser,
     lgaCodeFromQuery: string | undefined,
   ): Promise<DashboardKpis> {
     let lgaId: number | null = null;
-    if (role === 'LGA_CMD') {
-      lgaId = (await this.ownLga(lgaCodeFromQuery)).id;
+    if (user.role === 'LGA_CMD') {
+      lgaId = (await this.ownLga(lgaCodeFromQuery, user.sub)).id;
     } else if (lgaCodeFromQuery !== undefined) {
       const { rows } = await this.pool.query<{ id: number }>(
         'SELECT id FROM lgas WHERE code = $1',
@@ -329,9 +338,12 @@ export class DashboardService {
           GROUP BY e.pu_code
        ),
        first_ec8a AS (
+         -- CALC-04: only photo-bearing rows count as EC8A transmission —
+         -- a photoless SMS tally must not satisfy the <=20 min metric.
          SELECT s.pu_code, min(s.server_timestamp) AS submitted
            FROM agent_submissions s
           WHERE ($1::int IS NULL OR s.lga_id = $1)
+            AND s.ec8a_file_key IS NOT NULL
           GROUP BY s.pu_code
        )
        SELECT count(*)::int AS total_counting_pus,
@@ -394,12 +406,12 @@ export class DashboardService {
    * readiness and IReV coverage. LGA_CMD is scoped to its own LGA slice.
    */
   async analytics(
-    role: string,
+    user: AuthenticatedUser,
     lgaCodeFromQuery: string | undefined,
   ): Promise<DashboardAnalytics> {
     let lgaId: number | null = null;
-    if (role === 'LGA_CMD') {
-      lgaId = (await this.ownLga(lgaCodeFromQuery)).id;
+    if (user.role === 'LGA_CMD') {
+      lgaId = (await this.ownLga(lgaCodeFromQuery, user.sub)).id;
     } else if (lgaCodeFromQuery !== undefined) {
       const { rows } = await this.pool.query<{ id: number }>(
         'SELECT id FROM lgas WHERE code = $1',
@@ -431,13 +443,16 @@ export class DashboardService {
         ussd: number;
         geofence_warnings: number;
         reporting_pus: number;
+        verified_pus: number;
       }>(
         `SELECT count(*)::int AS total,
                 count(*) FILTER (WHERE channel = 'PWA')::int AS pwa,
                 count(*) FILTER (WHERE channel = 'SMS')::int AS sms,
                 count(*) FILTER (WHERE channel = 'USSD')::int AS ussd,
                 count(*) FILTER (WHERE geofence_warning)::int AS geofence_warnings,
-                count(DISTINCT pu_code)::int AS reporting_pus
+                count(DISTINCT pu_code)::int AS reporting_pus,
+                count(DISTINCT pu_code)
+                  FILTER (WHERE verification_status = 'VERIFIED')::int AS verified_pus
            FROM agent_submissions
           WHERE ($1::int IS NULL OR lga_id = $1)`,
         [s],
@@ -573,6 +588,7 @@ export class DashboardService {
       ussd: 0,
       geofence_warnings: 0,
       reporting_pus: 0,
+      verified_pus: 0,
     };
     const incidents = incidentRows.rows[0] ?? {
       open: 0,
@@ -596,9 +612,6 @@ export class DashboardService {
     const hours = [...byHour.keys()].sort();
     const by_hour = hours.map((hour) => ({ hour, ...byHour.get(hour)! }));
 
-    const verifiedCount =
-      verificationRows.rows.find((r) => r.status === 'VERIFIED')?.count ?? 0;
-
     return {
       generated_at: new Date().toISOString(),
       submissions: {
@@ -610,7 +623,11 @@ export class DashboardService {
         ],
         by_hour,
         verification: verificationRows.rows,
-        verified_pct: pct(verifiedCount, subs.total),
+        // CALC-01 (red-team): PU basis — same denominator as the KPI strip's
+        // "EC8A Verified / PUs" (was: submission-row basis, which drifted
+        // tens of points from the strip whenever rejected/superseded rows
+        // accumulated).
+        verified_pct: pct(subs.verified_pus, irev.total),
         geofence_warnings: subs.geofence_warnings,
         reporting_pct: pct(subs.reporting_pus, irev.total),
       },
@@ -713,9 +730,13 @@ export class DashboardService {
                   WHERE server_timestamp >= date_trunc('day', NOW()))::int AS submissions_today,
                 (SELECT count(*) FROM incidents
                   WHERE status <> 'RESOLVED')::int AS incidents_open,
-                (SELECT count(*) FROM reconciliations
-                  WHERE resolved_at IS NULL
-                    AND state <> 'MATCHED')::int AS open_discrepancies,
+                (SELECT count(*) FROM (
+                    SELECT DISTINCT ON (pu_code) state, resolved_at
+                      FROM reconciliations
+                     ORDER BY pu_code, computed_at DESC
+                  ) latest
+                  WHERE latest.resolved_at IS NULL
+                    AND latest.state <> 'MATCHED')::int AS open_discrepancies,
                 (SELECT count(*) FROM irev_snapshots)::int AS snapshots,
                 (SELECT count(*) FROM audit_logs)::int AS audit_rows`,
       ),

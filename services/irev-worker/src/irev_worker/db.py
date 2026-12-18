@@ -88,7 +88,8 @@ def pu_for_code(pu_code: str) -> dict[str, Any] | None:
 def latest_snapshot(pu_code: str) -> dict[str, Any] | None:
     return query_one(
         """
-        SELECT id, file_sha256, file_key, archived_version, ocr_consensus
+        SELECT id, file_sha256, file_key, archived_version,
+               ocr_consensus, ocr_accredited_voters, ocr_party_scores
           FROM irev_snapshots
          WHERE pu_code = %s
          ORDER BY discovered_at DESC
@@ -113,14 +114,18 @@ def get_snapshot(snapshot_id: str) -> dict[str, Any] | None:
 
 
 def latest_agent_submission(pu_code: str) -> dict[str, Any] | None:
-    """Most recent field submission for the PU (SMS/USSD/PWA alike)."""
+    """Reconciliation basis for the PU (WF-02, red-team): VERIFIED first,
+    then provisional SUBMITTED, then recency — a newer REJECTED_UNCLEAR row
+    must never displace the verified figures a clerk already adjudicated."""
     return query_one(
         """
         SELECT id, accredited_voters, valid_votes, rejected_votes, party_scores,
                verification_status, server_timestamp
           FROM agent_submissions
          WHERE pu_code = %s
-         ORDER BY server_timestamp DESC
+         ORDER BY (verification_status = 'VERIFIED') DESC,
+                  (verification_status = 'SUBMITTED') DESC,
+                  server_timestamp DESC
          LIMIT 1
         """,
         (pu_code,),

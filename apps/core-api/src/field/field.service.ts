@@ -7,6 +7,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { Pool } from 'pg';
+import type Redis from 'ioredis';
 import { randomBytes } from 'node:crypto';
 import {
   GEOFENCE_WARNING_METERS,
@@ -23,8 +24,10 @@ import {
   type SosRequest,
   type SosResponse,
   type VerificationState,
+  redisKeys,
 } from '@daura/shared-types';
 import { PG_POOL } from '../db/pg.module';
+import { REDIS_CLIENT } from '../db/redis.module';
 import { R2Service } from '../storage/r2.service';
 import { AuditService, IdempotencyService } from '../common/audit/audit.module';
 import { WsRelayService } from '../common/relay/ws-relay.service';
@@ -34,6 +37,10 @@ import type { AuthenticatedUser } from '../common/guards/tokens';
 
 /** Hard cap above the 200 KB compression target (FR-1.3) with headroom. */
 const MAX_EC8A_BYTES = 256 * 1024;
+/** SEC-02: keys rejected for size are remembered so a retry can never slip
+ *  through even when the store sweep (DeleteObject) is unsupported/fails. */
+const EC8A_REJECTED_PREFIX = 'ec8a:rejected:';
+const EC8A_REJECTED_TTL_SEC = 86_400;
 
 interface PuRow {
   pu_code: string;
@@ -59,6 +66,7 @@ export interface RequestMeta {
 export class FieldService {
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly r2: R2Service,
     private readonly audit: AuditService,
     private readonly idempotency: IdempotencyService,
@@ -332,17 +340,43 @@ export class FieldService {
     );
     if (cached) return cached.body;
 
-    // The object must already be in the private bucket (presign → PUT → commit).
-    if (!(await this.r2.exists(dto.ec8a_file_key))) {
+    // SEC-02 (red-team): a previously rejected oversized key stays rejected.
+    const rejected = await this.redis
+      .get(EC8A_REJECTED_PREFIX + dto.ec8a_file_key)
+      .catch(() => null);
+    if (rejected) {
+      throw new PayloadTooLargeException({
+        code: 'EC8A_TOO_LARGE',
+        message: `Compressed Form EC8A must be ≤ ${MAX_EC8A_BYTES / 1024} KB`,
+      });
+    }
+    // Probe Content-Length FIRST — hashObject buffers the whole object, so
+    // an oversized upload must never reach it (OOM guard), and the abusive
+    // object is swept immediately (best-effort: some stores lack DELETE).
+    let contentLength: number;
+    try {
+      ({ contentLength } = await this.r2.headObject(dto.ec8a_file_key));
+    } catch {
       throw new NotFoundException({
         code: 'EC8A_OBJECT_MISSING',
         message: 'Upload the compressed Form EC8A before committing the tally',
+      });
+    }
+    if (contentLength > MAX_EC8A_BYTES) {
+      await this.redis
+        .set(EC8A_REJECTED_PREFIX + dto.ec8a_file_key, '1', 'EX', EC8A_REJECTED_TTL_SEC)
+        .catch(() => undefined);
+      await this.r2.deleteObject(dto.ec8a_file_key).catch(() => undefined);
+      throw new PayloadTooLargeException({
+        code: 'EC8A_TOO_LARGE',
+        message: `Compressed Form EC8A must be ≤ ${MAX_EC8A_BYTES / 1024} KB`,
       });
     }
     // Server-side hashing: the stored digest covers the bytes that actually
     // landed in storage (Section 84 evidence integrity, rule #3).
     const { bytes, sha256 } = await this.r2.hashObject(dto.ec8a_file_key);
     if (bytes > MAX_EC8A_BYTES) {
+      // Belt + braces: never store evidence above the cap.
       throw new PayloadTooLargeException({
         code: 'EC8A_TOO_LARGE',
         message: `Compressed Form EC8A must be ≤ ${MAX_EC8A_BYTES / 1024} KB`,
@@ -523,6 +557,11 @@ export class FieldService {
         object_bytes: bytes,
       },
     });
+    // WF-01 (red-team): the basis row changed — queue a reconciliation
+    // recompute (irev-worker beat drains `irev:recompute`).
+    await this.redis
+      .sadd(redisKeys.irevRecompute(), dto.pu_code)
+      .catch(() => undefined);
     await this.idempotency.cache(idempotencyKey, 201, response);
     return response;
   }

@@ -16,7 +16,7 @@ export class DashboardController {
     query: { lga_code?: string },
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.dashboard.summary(user.role, query.lga_code);
+    return this.dashboard.summary(user, query.lga_code);
   }
 
   /** GET /api/v1/dashboard/kpis (PRD §1.3 instrumented KPIs). */
@@ -27,7 +27,7 @@ export class DashboardController {
     query: { lga_code?: string },
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.dashboard.kpis(user.role, query.lga_code);
+    return this.dashboard.kpis(user, query.lga_code);
   }
 
   /** GET /api/v1/dashboard/analytics — chart feed for wall/video-wall/report. */
@@ -38,7 +38,7 @@ export class DashboardController {
     query: { lga_code?: string },
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.dashboard.analytics(user.role, query.lga_code);
+    return this.dashboard.analytics(user, query.lga_code);
   }
 
   /** GET /api/v1/dashboard/system — service liveness + key counts. */

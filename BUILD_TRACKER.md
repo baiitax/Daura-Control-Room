@@ -418,3 +418,18 @@ Envelope `{status, data, meta.timestamp}` + `Idempotency-Key` header constants �
 | **P2 (complete — D-6 local stack)** | Auth + device binding, field endpoints + R2 presign + SHA-256, SMS/USSD webhooks, Dexie PWA + compression + EN/HA, IReV worker + Dual-OCR + reconciliation, `irev_activate` | FR-1.x + FR-2.x + FR-4.x ✓ live-verified (server **and** PWA through the `/api` rewrite); live DB migrate+seed ✓; all gates green |
 | **P3 (complete)** | Socket.io, dashboard summary, clerk desk, 12-LGA map, incident board, situation report, legal exporter, k6 + WAF | FR-5.1–5.4 ✓ live (browser-smoked); **G1 ✓** (2,000 concurrent, 0 lost, 0% failed); **G2 ✓** (airplane-mode EC8A + MTN/Airtel SMS failover); k6 NFR 500.3/min @ p95 19 ms; WAF ruleset written; typecheck/build 0 across workspace |
 | **P4 (complete)** | Zone dry run (in-sandbox accelerated), register expansion (M-1.1 synthetic), KPI endpoints, reconciliation resolve, report adjudication UI, go-live checklist + backup runbook, **hard freeze Jan 14** (field) | **G4 ✓** (6-phase drill, 0 failures) · `GET /dashboard/kpis` live · resolve guard matrix 403/404/409/409 · register 128/1,984/3,979 staffed · runbooks green · typecheck/build 0 |
+
+---
+
+## 7. Red-team fix batch (§4.5 items 1–4) — complete 2026-12-18
+
+| Deliverable | Result |
+|---|---|
+| SEC-01 LGA scope isolation | ✅ `ownLga()` + 403 `SCOPE_DENIED` — T1 pass |
+| SEC-02 EC8A size guard | ✅ HeadObject-before-hash + sweep + `ec8a:rejected:` denylist — T3 pass (413 ×2, 0 rows stored) |
+| WF-01+WF-02+CALC-03 recompute subsystem | ✅ clerk-verify SADD → beat drain → `recompute_pu` → MATCHED on new verified basis; VERIFIED-preferred basis; latest-per-PU reconciliation list — T2/T4/T5 pass, live drain <13 s |
+| CALC-01/02/04 denominators | ✅ PU-basis verified %, latest-per-PU open-discrepancy + map status, photo-only ≤20 min KPI — T6/T7/T8 pass |
+| Test gate | `shots/redteam_fixes.py` **9/9 PASS** (8 checks + health), full scratch-PU cleanup in `finally` |
+| Election-Day sweep | `infra/audit/election_day_sweep.sql` **Q1–Q8**, 0 errors against live DB |
+| Regressions | typecheck 6/6 · pytest 19/19 · p1_receipt 19/19 · p1_nav 17/17 · p2_ux 18/18 · p2_batch2 16/16 |
+| Excluded by scope (open) | WF-04/05, SEC-04/05 (pre-poll evidence/call-back), P3 backlog |

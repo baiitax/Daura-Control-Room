@@ -46,6 +46,12 @@ celery_app.conf.update(
             "task": "irev_worker.tasks.poll_all",
             "schedule": float(settings.poll_interval_min_sec),
         },
+        # WF-01 (red-team): drain PUs whose reconciliation basis changed
+        # (clerk verify / agent commit SADD here from core-api).
+        "drain-recompute": {
+            "task": "irev_worker.tasks.drain_recompute",
+            "schedule": 30.0,
+        },
     },
     timezone="UTC",
 )
@@ -250,3 +256,72 @@ def _deskew(image_bytes: bytes) -> bytes:
     except Exception:  # noqa: BLE001 — preprocessing is best-effort; the
         # original evidence bytes must survive any OpenCV failure untouched.
         return image_bytes
+
+
+# ---------------------------------------------------------------------------
+# WF-01 (red-team): reconciliation recompute subsystem
+#
+# core-api SADDs `pu_code` into the `irev:recompute` dirty-set whenever the
+# agent-side basis changes (clerk verify/reject/flag, PWA result commit).
+# Beat drains the set every 30 s into `recompute_pu`, which re-derives the
+# verdict from the latest snapshot's stored OCR consensus + the NEW basis —
+# without this, a row computed at OCR time stayed final all election day.
+# ---------------------------------------------------------------------------
+
+RECOMPUTE_SET = "irev:recompute"
+
+
+def _pop_recompute(limit: int = 200) -> list[str]:
+    """Atomically drain up to `limit` dirty PUs from the set."""
+    import redis as redis_lib
+
+    r = redis_lib.Redis.from_url(settings.redis_url, socket_connect_timeout=2)
+    members = r.spop(RECOMPUTE_SET, limit) or []
+    if isinstance(members, (bytes, str)):
+        members = [members]
+    return [
+        m.decode() if isinstance(m, bytes) else str(m) for m in members
+    ]
+
+
+def recompute_pu_sync(pu_code: str) -> dict:
+    """Re-derive one PU's reconciliation from stored OCR + current basis.
+
+    Safe to run repeatedly (upsert replaces the (snapshot, agent) row) and
+    never invents figures: no stored consensus ⇒ AGENT_AHEAD / PENDING path.
+    """
+    snap = db.latest_snapshot(pu_code)
+    if snap is None:
+        return {"status": "no_snapshot", "pu_code": pu_code}
+    consensus = snap.get("ocr_consensus") is True
+    accredited = snap.get("ocr_accredited_voters")
+    scores = snap.get("ocr_party_scores")
+    if consensus and (accredited is None or not scores):
+        consensus = False  # payload guard (chk_ocr_consensus_payload)
+    state = reconcile.reconcile_snapshot(
+        str(snap["id"]),
+        ocr_accredited=accredited if consensus else None,
+        ocr_party_scores=scores if consensus else None,
+        ocr_consensus=consensus,
+        ocr_error=None,
+    )
+    return {"status": state, "pu_code": pu_code, "snapshot_id": str(snap["id"])}
+
+
+@celery_app.task(name="irev_worker.tasks.recompute_pu", bind=True, max_retries=3)
+def recompute_pu(self, pu_code: str) -> dict:
+    try:
+        return recompute_pu_sync(pu_code)
+    except Exception as exc:  # noqa: BLE001 — celery retry wants any error
+        log.warning("recompute %s failed: %s", pu_code, exc)
+        raise self.retry(exc=exc, countdown=30)
+
+
+@celery_app.task(name="irev_worker.tasks.drain_recompute")
+def drain_recompute() -> dict:
+    pus = _pop_recompute()
+    for pu_code in pus:
+        recompute_pu.delay(pu_code)
+    if pus:
+        log.info("recompute dispatched for %d PU(s): %s", len(pus), pus[:5])
+    return {"dispatched": len(pus), "pus": pus[:20]}

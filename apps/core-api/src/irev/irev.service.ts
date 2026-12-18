@@ -73,14 +73,20 @@ export class IrevService {
       query.resolved === undefined
         ? null
         : query.resolved === 'true';
+    // CALC-03 (red-team): one row per PU — the LATEST verdict — before any
+    // filter, so a re-OCR'd/re-reconciled PU never appears twice (and stale
+    // historical rows cannot pass the state/resolved filters).
     const { rows: countRows } = await this.pool.query<{ total: string }>(
-      `SELECT count(*)::text AS total
-         FROM reconciliations r
-         JOIN polling_units p ON p.pu_code = r.pu_code
-        WHERE ($1::text IS NULL OR r.state = $1::reconciliation_state)
-          AND ($2::int IS NULL OR p.lga_id = $2)
-          AND ($3::int IS NULL OR p.ward_id = $3)
-          AND ($4::boolean IS NULL OR (r.resolved_at IS NOT NULL) = $4)`,
+      `SELECT count(*)::text AS total FROM (
+         SELECT DISTINCT ON (r.pu_code) r.state, r.resolved_at
+           FROM reconciliations r
+           JOIN polling_units p ON p.pu_code = r.pu_code
+          WHERE ($2::int IS NULL OR p.lga_id = $2)
+            AND ($3::int IS NULL OR p.ward_id = $3)
+          ORDER BY r.pu_code, r.computed_at DESC
+       ) latest
+        WHERE ($1::text IS NULL OR latest.state = $1::reconciliation_state)
+          AND ($4::boolean IS NULL OR (latest.resolved_at IS NOT NULL) = $4)`,
       [
         query.status ?? null,
         query.lga_id ?? null,
@@ -90,42 +96,46 @@ export class IrevService {
     );
 
     const { rows } = await this.pool.query<ReconRow>(
-      `SELECT r.id, r.pu_code, r.state::text AS state,
-              r.agent_submission_id, r.irev_snapshot_id,
-              r.vote_variance, r.party_variance, r.computed_at,
-              w.code AS ward_code, l.code AS lga_code,
-              s.ec8a_file_key AS agent_ec8a_key,
-              s.ec8a_sha256 AS agent_sha256,
-              snap.file_key AS irev_file_key,
-              snap.file_sha256 AS irev_sha256,
-              COALESCE(snap.is_overwrite, false) AS is_overwrite,
-              r.resolved_at, r.notes AS resolution_notes
-         FROM reconciliations r
-         JOIN polling_units p ON p.pu_code = r.pu_code
-         JOIN wards w ON w.id = p.ward_id
-         JOIN lgas l  ON l.id = p.lga_id
-         JOIN irev_snapshots snap ON snap.id = r.irev_snapshot_id
-         LEFT JOIN agent_submissions s ON s.id = r.agent_submission_id
-        WHERE ($1::text IS NULL OR r.state = $1::reconciliation_state)
-          AND ($2::int IS NULL OR p.lga_id = $2)
-          AND ($3::int IS NULL OR p.ward_id = $3)
-          AND ($6::boolean IS NULL OR (r.resolved_at IS NOT NULL) = $6)
-          ORDER BY CASE r.state
-                   WHEN 'DISCREPANCY_CRITICAL' THEN 0
-                   WHEN 'IREV_UNREADABLE' THEN 1
-                   WHEN 'PENDING_OCR_REVIEW' THEN 2
-                   WHEN 'AGENT_AHEAD' THEN 3
-                   WHEN 'IREV_AHEAD' THEN 4
-                   ELSE 5 END,
-                 r.computed_at DESC
-        LIMIT $4 OFFSET $5`,
+      `SELECT latest.* FROM (
+         SELECT DISTINCT ON (r.pu_code)
+                r.id, r.pu_code, r.state AS state,
+                r.agent_submission_id, r.irev_snapshot_id,
+                r.vote_variance, r.party_variance, r.computed_at,
+                w.code AS ward_code, l.code AS lga_code,
+                s.ec8a_file_key AS agent_ec8a_key,
+                s.ec8a_sha256 AS agent_sha256,
+                snap.file_key AS irev_file_key,
+                snap.file_sha256 AS irev_sha256,
+                COALESCE(snap.is_overwrite, false) AS is_overwrite,
+                r.resolved_at, r.notes AS resolution_notes
+           FROM reconciliations r
+           JOIN polling_units p ON p.pu_code = r.pu_code
+           JOIN wards w ON w.id = p.ward_id
+           JOIN lgas l  ON l.id = p.lga_id
+           JOIN irev_snapshots snap ON snap.id = r.irev_snapshot_id
+           LEFT JOIN agent_submissions s ON s.id = r.agent_submission_id
+          WHERE ($2::int IS NULL OR p.lga_id = $2)
+            AND ($3::int IS NULL OR p.ward_id = $3)
+          ORDER BY r.pu_code, r.computed_at DESC
+       ) latest
+       WHERE ($1::text IS NULL OR latest.state = $1::reconciliation_state)
+         AND ($4::boolean IS NULL OR (latest.resolved_at IS NOT NULL) = $4)
+       ORDER BY CASE latest.state
+                 WHEN 'DISCREPANCY_CRITICAL' THEN 0
+                 WHEN 'IREV_UNREADABLE' THEN 1
+                 WHEN 'PENDING_OCR_REVIEW' THEN 2
+                 WHEN 'AGENT_AHEAD' THEN 3
+                 WHEN 'IREV_AHEAD' THEN 4
+                 ELSE 5 END,
+               latest.computed_at DESC
+       LIMIT $5 OFFSET $6`,
       [
         query.status ?? null,
         query.lga_id ?? null,
         query.ward_id ?? null,
+        resolvedFilter,
         query.limit,
         query.offset,
-        resolvedFilter,
       ],
     );
 
