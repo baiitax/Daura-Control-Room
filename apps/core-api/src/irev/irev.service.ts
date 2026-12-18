@@ -11,6 +11,7 @@ import type {
   ReconciliationResolveRequest,
 } from '@daura/shared-types';
 import { PG_POOL } from '../db/pg.module';
+import type { RequestMeta } from '../common/request-meta';
 import { R2Service } from '../storage/r2.service';
 import { AuditService } from '../common/audit/audit.module';
 import { SocketIoService } from '../socket/socket.service';
@@ -175,6 +176,7 @@ export class IrevService {
     id: string,
     dto: ReconciliationResolveRequest,
     user: AuthenticatedUser,
+    meta: RequestMeta,
   ): Promise<{ id: string; resolved_at: string; decision: string }> {
     const notes = JSON.stringify({
       decision: dto.decision,
@@ -237,6 +239,8 @@ export class IrevService {
       action: 'RECONCILIATION_RESOLVED',
       entityType: 'reconciliations',
       entityId: row.id,
+      ipAddress: meta.ip,
+      userAgent: meta.userAgent,
       afterState: { decision: dto.decision, notes: dto.notes ?? null },
     });
     this.sockets.emitIrevResolved({

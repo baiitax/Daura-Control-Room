@@ -430,9 +430,9 @@ export default function ResultPage() {
         </button>
         <button
           type="button"
-          onClick={() =>
-            openSmsComposer(
-              buildResSms({
+          onClick={() => {
+            void buildResSms(
+              {
                 accredited,
                 valid,
                 rejected,
@@ -441,9 +441,10 @@ export default function ResultPage() {
                 nnpp: num(figures.nnpp),
                 lp: num(figures.lp),
                 others: num(figures.others),
-              }),
-            )
-          }
+              },
+              session?.agent.sms_secret,
+            ).then(openSmsComposer);
+          }}
           className="min-h-[52px] w-full rounded-xl border border-[#0f2942] bg-white text-base font-bold text-[#0f2942]"
         >
           {t('smsPrefill')}

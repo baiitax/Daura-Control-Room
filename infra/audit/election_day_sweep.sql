@@ -148,7 +148,15 @@ WHERE latest.state = 'DISCREPANCY_CRITICAL'
   AND latest.resolved_at IS NULL
 ORDER BY latest.computed_at DESC;
 
--- Q8 — stale VERIFIED basis (newer IReV snapshot than the agent consensus)
+-- Q8 — stale VERIFIED basis (newer IReV snapshot than the agent consensus
+--      AND not reconciled since — a fresh recompute clears the row)
+-- Q9  over-voting rows missing the OVER_VOTING flag (target: 0)
+-- Q10 VERIFIED photoless rows without a recorded call-back (target: 0,
+--     chk_verified_requires_photo from 0008 enforces this)
+-- Q11 critical audit actions missing ip (pre-2026-12-18 rows are historical;
+--     anything newer is an SEC-04 regression)
+-- Orphan evidence objects (bucket listing vs table) run gate-side — see
+-- shots/redteam_fixes.py T13 (the SQL sweep cannot list the bucket).
 SELECT DISTINCT ON (a.pu_code)
        a.pu_code,
        a.valid_votes   AS agent_valid_votes,
@@ -165,4 +173,33 @@ JOIN LATERAL (
 ) snap ON true
 WHERE a.verification_status = 'VERIFIED'
   AND a.verified_at < snap.discovered_at
+  AND NOT EXISTS (
+        -- cleared once the PU has been re-reconciled AFTER the snapshot
+        SELECT 1 FROM reconciliations r
+         WHERE r.pu_code = a.pu_code
+           AND r.computed_at > snap.discovered_at)
 ORDER BY a.pu_code, a.verified_at DESC;
+
+-- Q9 — over-voting rows lacking the flag (INV-1; DB CHECK guarantees, belt+braces)
+SELECT count(*) AS unflagged_overvotes
+FROM agent_submissions
+WHERE valid_votes + rejected_votes > accredited_voters
+  AND NOT ('OVER_VOTING' = ANY(anomaly_flags));
+
+-- Q10 — VERIFIED without photo AND without a recorded call-back (WF-05; target 0)
+SELECT count(*) AS unbacked_photoless_verified
+FROM agent_submissions
+WHERE verification_status = 'VERIFIED'
+  AND ec8a_file_key IS NULL
+  AND NOT (clerk_notes IS NOT NULL AND clerk_notes ILIKE '%call-back confirmed%');
+
+-- Q11 — critical audit actions missing ip_address (SEC-04; rows written
+--        before the 2026-12-18 hardening batch legitimately show NULL)
+SELECT action, count(*) AS missing_ip
+FROM audit_logs
+WHERE action IN ('SUBMISSION_VERIFIED', 'SUBMISSION_REJECTED',
+                 'INCIDENT_DISPATCHED', 'INCIDENT_RESOLVED',
+                 'RECONCILIATION_RESOLVED')
+  AND ip_address IS NULL
+GROUP BY action
+ORDER BY action;

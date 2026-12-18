@@ -28,6 +28,7 @@ interface AgentRow {
   pin_hash: string;
   device_fingerprint: string | null;
   is_active: boolean;
+  sms_secret: string | null;
 }
 
 interface AssignedPuRow {
@@ -46,6 +47,8 @@ export interface LoginResult {
     full_name: string;
     role: string;
     assigned_pu: AssignedPuRow;
+    /** SEC-05 per-agent HMAC secret for RES SMS msgAuth (never leaves the PWA). */
+    sms_secret: string | null;
   };
 }
 
@@ -89,7 +92,7 @@ export class AuthService {
     }
 
     const { rows } = await this.pool.query<AgentRow>(
-      `SELECT id, full_name, role, pin_hash, device_fingerprint, is_active
+      `SELECT id, full_name, role, pin_hash, device_fingerprint, is_active, sms_secret
          FROM users WHERE phone_e164 = $1`,
       [dto.phone_e164],
     );
@@ -209,6 +212,7 @@ export class AuthService {
         full_name: user.full_name,
         role: user.role,
         assigned_pu: pu,
+        sms_secret: user.sms_secret,
       },
     };
   }
@@ -351,7 +355,7 @@ export class AuthService {
 
     const session = JSON.parse(raw) as { sub: string; fp: string | null };
     const { rows } = await this.pool.query<AgentRow>(
-      `SELECT id, full_name, role, pin_hash, device_fingerprint, is_active
+      `SELECT id, full_name, role, pin_hash, device_fingerprint, is_active, sms_secret
          FROM users WHERE id = $1`,
       [session.sub],
     );
@@ -421,6 +425,7 @@ export class AuthService {
         full_name: user.full_name,
         role: user.role,
         assigned_pu: pu,
+        sms_secret: user.sms_secret,
       },
     };
   }

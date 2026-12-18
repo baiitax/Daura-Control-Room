@@ -22,6 +22,19 @@ Eight checks (T-numbers from RED_TEAM_AUDIT.md §4):
                 != submission-row basis).
   T8  [CALC-04] EC8A <=20min KPI counts photo-bearing rows only (seeded
                 photoless-SMS-first PU drops out of within_20min).
+  T9  [WF-04]  verifying B after A stamps B.supersedes_submission_id = A.id
+                (chain of custody) and the audit afterState carries the link.
+  T10 [WF-05]  photoless row: queue shows the NO PHOTO flag; verify without
+                the call-back override -> 409 PHOTO_REQUIRED; with override +
+                "call-back confirmed" notes -> 200 (0008 CHECK satisfied).
+  T11 [SEC-04] incident lifecycle + reconciliation resolve audit rows carry
+                the client ip_address.
+  T12 [SEC-05] RES SMS without/with wrong msgAuth -> rejected + audited
+                (SMS_AUTH_FAILED), no row; correct6-hex auth -> recorded.
+  T13 [SEC-02] non-image bytes (declared image/webp) -> 415 EC8A_BAD_FORMAT
+                + denylist + never stored; a real WebP header commits OK.
+  T14 [G0]     drain reads without popping; ack only after commit; failure
+                keeps the member + counts tries; 3 strikes -> dead-letter set.
 
 Scratch PU 20/04/01/002 is seeded and fully cleaned by the gate (it starts
 and ends with zero submissions/snapshots/reconciliations/counting events).
@@ -128,11 +141,37 @@ def preclean():
     q(f"DELETE FROM pu_status_events WHERE pu_code = '{SCRATCH}'")
 
 
+# Side rows/objects created by the extended checks (T9-T13) — removed in
+# cleanup() so the gate stays re-runnable and dev data stays clean.
+TRACKED_KEYS: list[str] = []
+TRACKED_SMS_ACC: int | None = None
+TRACKED_INCIDENT: str | None = None
+
+
 def cleanup():
     try:
         import redis as redis_lib
         r = redis_lib.Redis.from_url(os.environ["REDIS_URL"])
-        r.srem("irev:recompute", SCRATCH)
+        for pu in (SCRATCH, agent_pu):
+            r.srem("irev:recompute", pu)
+            r.hdel("irev:recompute:tries", pu)
+            r.srem("irev:recompute:dead", pu)
+        # T14's patched test keys (see wtasks.RECOMPUTE_* overrides)
+        r.delete(
+            "irev:recompute:gatetest",
+            "irev:recompute:gatetest:tries",
+            "irev:recompute:gatetest:dead",
+        )
+    except Exception:
+        pass
+    try:
+        for key in TRACKED_KEYS:
+            q(f"DELETE FROM agent_submissions WHERE ec8a_file_key = '{key}'")
+        if TRACKED_SMS_ACC is not None:
+            q(f"DELETE FROM agent_submissions WHERE pu_code = '{agent_pu}'"
+              f" AND channel = 'SMS' AND accredited_voters = {TRACKED_SMS_ACC}")
+        if TRACKED_INCIDENT:
+            q(f"DELETE FROM incidents WHERE client_event_id = '{TRACKED_INCIDENT}'")
     except Exception:
         pass
     preclean()
@@ -149,7 +188,10 @@ agent_row = q("SELECT id || '|' || assigned_pu_code FROM users WHERE role='PU_AG
               "AND assigned_pu_code IS NOT NULL ORDER BY created_at LIMIT 1")
 agent_sub, agent_pu = agent_row.split("|")
 
+ops_sub = q("SELECT id FROM users WHERE role='INCIDENT_OPS' LIMIT 1")
+
 tok_lga = mint(lga_cmd_sub, "LGA_CMD")
+tok_ops = mint(ops_sub, "INCIDENT_OPS")
 tok_exec = mint("00000000-0000-4000-8000-00000000e001", "EXEC")
 tok_clerk = mint(clerk_sub, "CLERK")
 tok_legal = mint(legal_sub, "LEGAL")
@@ -207,16 +249,17 @@ try:
       INSERT INTO agent_submissions
         (client_event_id, pu_code, ward_id, lga_id, agent_user_id, channel,
          accredited_voters, valid_votes, rejected_votes, party_scores,
-         anomaly_flags, verification_status, clerk_user_id, verified_at,
-         server_timestamp)
+         anomaly_flags, verification_status, clerk_notes, clerk_user_id,
+         verified_at, server_timestamp)
       VALUES
         ('{uuid.uuid4()}', '{SCRATCH}', {ward_id}, {lga_id}, '{agent_sub}', 'SMS',
          100, 80, 5, '{{"APC":40,"PDP":20,"NNPP":10,"LP":5,"OTHERS":5}}',
-         '{{}}', 'VERIFIED', '{clerk_id}', NOW() - interval '10 minutes',
+         '{{}}', 'VERIFIED', 'call-back confirmed (gate seed for WF-02)',
+         '{clerk_id}', NOW() - interval '10 minutes',
          NOW() - interval '10 minutes'),
         ('{uuid.uuid4()}', '{SCRATCH}', {ward_id}, {lga_id}, '{agent_sub}', 'SMS',
          110, 90, 5, '{{"APC":45,"PDP":25,"NNPP":10,"LP":5,"OTHERS":5}}',
-         '{{}}', 'REJECTED_UNCLEAR', '{clerk_id}', NULL,
+         '{{}}', 'REJECTED_UNCLEAR', NULL, '{clerk_id}', NULL,
          NOW() - interval '5 minutes')
     """)
     from irev_worker import db as wdb  # noqa: E402  (env set above)
@@ -238,15 +281,22 @@ try:
               '{{}}', 'SUBMITTED', NOW())
     """)
     sub_id = q(f"SELECT id FROM agent_submissions WHERE client_event_id='{sub_c}'")
-    st_v, body_v = http("PATCH", f"{CMD}/api/v1/clerk/submissions/{sub_id}/verify",
-                        tok_clerk, {"decision": "VERIFIED", "notes": "red-team recompute"})
+    st_v, body_v = http(
+        "PATCH", f"{CMD}/api/v1/clerk/submissions/{sub_id}/verify",
+        tok_clerk,
+        {
+            "decision": "VERIFIED",
+            "notes": "call-back confirmed for red-team recompute",
+            "photoless_call_back": True,
+        },
+    )
     import redis as redis_lib  # noqa: E402
     r = redis_lib.Redis.from_url(os.environ["REDIS_URL"])
     dirty = r.sismember("irev:recompute", SCRATCH)
     popped = []
     try:
         from irev_worker import tasks as wtasks  # noqa: E402
-        popped = wtasks._pop_recompute()
+        popped = wtasks._read_recompute()
     except Exception as e:  # pragma: no cover
         popped = []
         print(f"  (drain probe error: {e})")
@@ -420,6 +470,265 @@ try:
           and scratch_in_total,
           f"api=({tr.get('total_counting_pus')},{tr.get('within_20min')}) "
           f"photo=({photo_sql[0]},{photo_sql[1]}) any_within={any_sql}")
+
+    # ===== T9 [WF-04] + T10 [WF-05] chain link + photoless call-back =====
+    sub_d = str(uuid.uuid4())
+    q(f"""
+      INSERT INTO agent_submissions
+        (client_event_id, pu_code, ward_id, lga_id, agent_user_id, channel,
+         accredited_voters, valid_votes, rejected_votes, party_scores,
+         anomaly_flags, verification_status, server_timestamp)
+      VALUES ('{sub_d}', '{SCRATCH}', {ward_id}, {lga_id}, '{agent_sub}', 'SMS',
+              120, 110, 5, '{{"APC":55,"PDP":30,"NNPP":15,"LP":5,"OTHERS":5}}',
+              '{{}}', 'SUBMITTED', NOW())
+    """)
+    sub_d_id = q(f"SELECT id FROM agent_submissions WHERE client_event_id='{sub_d}'")
+
+    st_q, queue_body = http(
+        "GET", f"{CMD}/api/v1/clerk/queue?ward_id={ward_id}&limit=200", tok_clerk)
+    qitem = next(
+        (i for i in queue_body.get("items", [])
+         if i.get("submission_id") == sub_d_id),
+        None,
+    )
+    queue_flag = (
+        st_q == 200 and qitem is not None
+        and qitem.get("photo_missing") is True
+        and qitem.get("ec8a_url") is None
+    )
+
+    # WF-05: photoless verify WITHOUT the override must be refused.
+    st_409, body_409 = http(
+        "PATCH", f"{CMD}/api/v1/clerk/submissions/{sub_d_id}/verify",
+        tok_clerk, {"decision": "VERIFIED", "notes": "approve fast, no photo"},
+    )
+    # WF-05 + WF-04: explicit call-back override -> 200, chain stamped.
+    st_ov, body_ov = http(
+        "PATCH", f"{CMD}/api/v1/clerk/submissions/{sub_d_id}/verify",
+        tok_clerk,
+        {
+            "decision": "VERIFIED",
+            "notes": "call-back confirmed by voice with the agent at 14:05",
+            "photoless_call_back": True,
+        },
+    )
+    chain = q(
+        f"SELECT (SELECT supersedes_submission_id::text FROM agent_submissions"
+        f"          WHERE id='{sub_d_id}') || '|' ||"
+        f"       (SELECT verification_status::text FROM agent_submissions"
+        f"          WHERE id='{sub_id}')"
+    )
+    sup, prev_state = (chain.split("|") + ["", "", ""])[:2]
+    aud = q(
+        f"SELECT (after_state->>'supersedes_submission_id') || '|' ||"
+        f"       coalesce(ip_address::text, 'NULL')"
+        f"  FROM audit_logs"
+        f" WHERE action = 'SUBMISSION_VERIFIED' AND entity_id = '{sub_d_id}'"
+        f" ORDER BY client_timestamp DESC LIMIT 1"
+    )
+    aud_sup, aud_ip = (aud.split("|") + ["", "", ""])[:2]
+    check("T9 WF-04 / T10 WF-05: photoless 409 -> override verifies; chain + "
+          "call-back + IP recorded",
+          queue_flag and st_409 == 409 and body_409.get("code") == "PHOTO_REQUIRED"
+          and st_ov == 200 and sup == sub_id and prev_state == "SUPERSEDED"
+          and aud_sup == sub_id and aud_ip not in ("", "NULL"),
+          f"queue={queue_flag} 409={st_409}:{body_409.get('code')} ov={st_ov} "
+          f"sup={sup} prev={prev_state} audit=({aud_sup[:8]}, {aud_ip})")
+
+    # ===== T11 [SEC-04] incident + resolve audits carry the client IP =====
+    inc_event = str(uuid.uuid4())
+    TRACKED_INCIDENT = inc_event
+    q(f"""
+      INSERT INTO incidents
+        (client_event_id, category, severity, status, channel, reporter_user_id,
+         pu_code, ward_id, lga_id, description)
+      VALUES ('{inc_event}', 'BVAS_FAILURE', 'MEDIUM', 'OPEN', 'SMS',
+              '{ops_sub}', '{SCRATCH}', {ward_id}, {lga_id},
+              'red-team sec-04 ip check')
+    """)
+    incident_row_id = q(
+        f"SELECT id FROM incidents WHERE client_event_id = '{inc_event}'"
+    )
+    st_inc, _ = http(
+        "PATCH", f"{CMD}/api/v1/incidents/{incident_row_id}", tok_ops,
+        {"status": "DISPATCHED", "note": "red-team dispatch"},
+    )
+    inc_ip = q(
+        f"SELECT coalesce(ip_address::text, 'NULL') FROM audit_logs"
+        f" WHERE action = 'INCIDENT_DISPATCHED' AND entity_id = '{incident_row_id}'"
+        f" ORDER BY client_timestamp DESC LIMIT 1"
+    )
+
+    # open DISCREPANCY_CRITICAL on SCRATCH (pair: latest snapshot + row D)
+    q(f"""
+      INSERT INTO reconciliations
+        (pu_code, agent_submission_id, irev_snapshot_id, state,
+         vote_variance, party_variance, notes)
+      VALUES ('{SCRATCH}', '{sub_d_id}', '{snap2}', 'DISCREPANCY_CRITICAL',
+              1, '{{"APC":1}}', 'red-team sec-04 resolve-ip seed')
+    """)
+    recon_seed_id = q(
+        f"SELECT id FROM reconciliations WHERE pu_code = '{SCRATCH}'"
+        f" AND agent_submission_id = '{sub_d_id}' AND resolved_at IS NULL"
+    )
+    st_res, body_res = http(
+        "PATCH",
+        f"{CMD}/api/v1/irev/reconciliations/{recon_seed_id}/resolve",
+        tok_legal,
+        {"decision": "ACCEPT_AGENT", "notes": "red-team resolve ip check"},
+    )
+    res_ip = q(
+        f"SELECT coalesce(ip_address::text, 'NULL') FROM audit_logs"
+        f" WHERE action = 'RECONCILIATION_RESOLVED'"
+        f" AND entity_id = '{recon_seed_id}'"
+        f" ORDER BY client_timestamp DESC LIMIT 1"
+    )
+    check("T11 SEC-04: incident dispatch + reconciliation resolve carry the "
+          "client IP",
+          st_inc == 200 and inc_ip not in ("", "NULL")
+          and st_res == 200 and res_ip not in ("", "NULL"),
+          f"inc={st_inc} ip={inc_ip} res={st_res}:{body_res.get('code')} ip={res_ip}")
+
+    # ===== T12 [SEC-05] RES msgAuth enforced on the webhook =====
+    agent_phone = q(f"SELECT phone_e164 FROM users WHERE id = '{agent_sub}'")
+    sms_secret = q(f"SELECT sms_secret FROM users WHERE id = '{agent_sub}'")
+    assert sms_secret, "agent sms_secret not seeded (migration 0008)"
+
+    def sms_post(text: str, mid: str):
+        payload = json.dumps({
+            "from": agent_phone, "to": "20700000001", "text": text,
+            "id": mid, "date": "2026-12-18T02:00:00.000+0000",
+        }).encode()
+        req = urllib.request.Request(
+            "http://127.0.0.1:4001/api/v1/webhooks/sms/africastalking",
+            data=payload, method="POST",
+        )
+        req.add_header("Content-Type", "application/json")
+        token = base64.b64encode(b"daura-smoke:smoke-webhook-pass-32chars-ok")
+        req.add_header("Authorization", "Basic " + token.decode())
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return resp.status, json.loads(resp.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def sign_res(body: str) -> str:
+        mac = hmac.new(sms_secret.encode(), body.encode(), hashlib.sha256)
+        return f"{body} {mac.hexdigest()[:6]}"
+
+    TRACKED_SMS_ACC = 77701
+    auth_before = int(q(
+        "SELECT count(*) FROM audit_logs WHERE action = 'SMS_AUTH_FAILED'") or 0)
+    st_bad, b_bad = sms_post(f"RES {TRACKED_SMS_ACC} 10 5 3 1 1 ffffff",
+                             str(uuid.uuid4()))   # wrong 6-hex auth
+    st_uns, b_uns = sms_post(f"RES {TRACKED_SMS_ACC} 10 5 3 1 1",
+                             str(uuid.uuid4()))   # unsigned
+    rows_after_bad = q(
+        f"SELECT count(*) FROM agent_submissions"
+        f" WHERE pu_code = '{agent_pu}' AND accredited_voters = {TRACKED_SMS_ACC}")
+    st_ok, b_ok = sms_post(sign_res(f"RES {TRACKED_SMS_ACC} 10 5 3 1 1"),
+                           str(uuid.uuid4()))
+    rows_after_ok = q(
+        f"SELECT count(*) FROM agent_submissions"
+        f" WHERE pu_code = '{agent_pu}' AND accredited_voters = {TRACKED_SMS_ACC}")
+    auth_after = int(q(
+        "SELECT count(*) FROM audit_logs WHERE action = 'SMS_AUTH_FAILED'") or 0)
+    check("T12 SEC-05: unsigned/wrong RES rejected + audited; correct msgAuth "
+          "records the row",
+          st_bad in (200, 201) and b_bad.get("handled") == "auth_failed"
+          and st_uns in (200, 201) and b_uns.get("handled") == "auth_failed"
+          and rows_after_bad == "0"
+          and auth_after == auth_before + 2
+          and st_ok in (200, 201) and b_ok.get("handled") == "result_recorded"
+          and rows_after_ok == "1",
+          f"bad={b_bad.get('handled')} uns={b_uns.get('handled')} "
+          f"rows=({rows_after_bad},{rows_after_ok}) "
+          f"audit=+{auth_after - auth_before} ok={b_ok.get('handled')}")
+
+    # ===== T13 [SEC-02] magic-byte check (declared webp, non-image bytes) =====
+    import struct as _struct
+
+    st_p, presign13 = http(
+        "POST", f"{FIELD}/api/v1/field/results/presign", tok_agent,
+        {"pu_code": agent_pu, "mime_type": "image/webp", "purpose": "ec8a"})
+    assert st_p in (200, 201), f"presign13 {st_p}"
+    bad_key = presign13["file_key"]
+    put_bytes(presign13["upload_url"], b"not-an-image" + b"x" * 1024, "image/webp")
+    bad_body = {
+        "pu_code": agent_pu,
+        "accredited_voters": 11, "valid_votes": 9, "rejected_votes": 0,
+        "party_scores": {"APC": 5, "PDP": 2, "NNPP": 1, "LP": 1, "OTHERS": 0},
+        "ec8a_file_key": bad_key,
+    }
+    st_b1, bb1 = http("POST", f"{FIELD}/api/v1/field/results", tok_agent,
+                      bad_body, headers={"Idempotency-Key": str(uuid.uuid4())})
+    st_b2, bb2 = http("POST", f"{FIELD}/api/v1/field/results", tok_agent,
+                      bad_body, headers={"Idempotency-Key": str(uuid.uuid4())})
+    bad_rows = q(f"SELECT count(*) FROM agent_submissions"
+                 f" WHERE ec8a_file_key = '{bad_key}'")
+    bad_denied = bool(r.get(f"ec8a:rejected:{bad_key}"))
+
+    # positive control: a real WebP header commits fine
+    st_p2, presign14 = http(
+        "POST", f"{FIELD}/api/v1/field/results/presign", tok_agent,
+        {"pu_code": agent_pu, "mime_type": "image/webp", "purpose": "ec8a"})
+    assert st_p2 in (200, 201), f"presign14 {st_p2}"
+    ok_key = presign14["file_key"]
+    TRACKED_KEYS.append(ok_key)
+    webp = b"RIFF" + _struct.pack("<I", 12) + b"WEBP" + b"VP8 " + _struct.pack("<I", 0)
+    put_bytes(presign14["upload_url"], webp, "image/webp")
+    ok_body = dict(bad_body, ec8a_file_key=ok_key)
+    st_g1, bg1 = http("POST", f"{FIELD}/api/v1/field/results", tok_agent,
+                      ok_body, headers={"Idempotency-Key": str(uuid.uuid4())})
+    ok_rows = q(f"SELECT count(*) FROM agent_submissions"
+                f" WHERE ec8a_file_key = '{ok_key}'")
+    check("T13 SEC-02: non-image bytes -> 415 + denylist + never stored; real "
+          "WebP header commits",
+          st_b1 == 415 and bb1.get("code") == "EC8A_BAD_FORMAT"
+          and st_b2 == 415 and bb2.get("code") == "EC8A_BAD_FORMAT"
+          and bad_rows == "0" and bad_denied
+          and st_g1 in (200, 201) and ok_rows == "1",
+          f"bad=({st_b1}:{bb1.get('code')},{st_b2}:{bb2.get('code')}) "
+          f"rows={bad_rows} denied={bad_denied} ok=({st_g1},{ok_rows})")
+
+    # ===== T14 [G0] drain crash-safety (patched test set — beat unaffected) =====
+    wtasks.RECOMPUTE_SET = "irev:recompute:gatetest"
+    wtasks.RECOMPUTE_TRIES = "irev:recompute:gatetest:tries"
+    wtasks.RECOMPUTE_DEAD = "irev:recompute:gatetest:dead"
+    gset = wtasks.RECOMPUTE_SET
+
+    r.sadd(gset, SCRATCH)
+    r.hdel(wtasks.RECOMPUTE_TRIES, SCRATCH)
+    dead1 = wtasks._recompute_failed(SCRATCH)
+    member_after_fail = r.sismember(gset, SCRATCH)
+    tries = int(r.hget(wtasks.RECOMPUTE_TRIES, SCRATCH) or 0)
+    wtasks._recompute_succeeded(SCRATCH)
+    member_after_ok = r.sismember(gset, SCRATCH)
+    tries_cleared = r.hget(wtasks.RECOMPUTE_TRIES, SCRATCH) is None
+
+    r.sadd(gset, SCRATCH)
+    r.hdel(wtasks.RECOMPUTE_TRIES, SCRATCH)
+    d1 = wtasks._recompute_failed(SCRATCH)
+    d2 = wtasks._recompute_failed(SCRATCH)
+    d3 = wtasks._recompute_failed(SCRATCH)
+    dead_member = r.sismember(wtasks.RECOMPUTE_DEAD, SCRATCH)
+    main_gone = not r.sismember(gset, SCRATCH)
+
+    # end-to-end: the celery task acks only after a successful reconcile
+    r.srem(wtasks.RECOMPUTE_DEAD, SCRATCH)
+    r.sadd(gset, SCRATCH)
+    wtasks.recompute_pu.apply(args=[SCRATCH])
+    e2e_acked = not r.sismember(gset, SCRATCH)
+
+    check("T14 G0: read-not-pop drain; failure keeps member + counts tries; "
+          "3 strikes dead-letter; task acks after commit",
+          (not dead1) and member_after_fail and tries == 1
+          and (not member_after_ok) and tries_cleared
+          and (not d1) and (not d2) and d3 and dead_member and main_gone
+          and e2e_acked,
+          f"fail=({dead1},{member_after_fail},{tries}) ok=({member_after_ok},"
+          f"{tries_cleared}) cap=({d1},{d2},{d3},{dead_member},{main_gone}) "
+          f"e2e_acked={e2e_acked}")
 
 except Exception as exc:  # noqa: BLE001
     import traceback

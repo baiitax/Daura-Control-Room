@@ -432,4 +432,21 @@ Envelope `{status, data, meta.timestamp}` + `Idempotency-Key` header constants �
 | Test gate | `shots/redteam_fixes.py` **9/9 PASS** (8 checks + health), full scratch-PU cleanup in `finally` |
 | Election-Day sweep | `infra/audit/election_day_sweep.sql` **Q1–Q8**, 0 errors against live DB |
 | Regressions | typecheck 6/6 · pytest 19/19 · p1_receipt 19/19 · p1_nav 17/17 · p2_ux 18/18 · p2_batch2 16/16 |
-| Excluded by scope (open) | WF-04/05, SEC-04/05 (pre-poll evidence/call-back), P3 backlog |
+| Excluded by scope (then) | WF-04/05, SEC-04/05 — **now shipped, see §8**, P3 backlog |
+
+---
+
+## 8. Pre-poll backlog (7-fix batch) — complete 2026-12-18
+
+| Fix | Deliverable | Proof |
+|---|---|---|
+| **G0** WF-01 drain crash-safety | `tasks.py` SRANDMEMBER read → ack **after** commit, `HINCRBY` tries, ≥3 strikes → dead set | gate T14 (fail keeps member, 3-strikes dead-letter, e2e ack) |
+| **SEC-04** audit IP | `metaOf(req)` → clerk verify/reject, incident lifecycle, IReV/reconciliation resolve | gate T11 + sweep Q11 |
+| **WF-04** revision chain | supersede `RETURNING id` → `supersedes_submission_id` same tx + audit `afterState` | gate T9 (`sup==sub_id`, ip in audit) |
+| **WF-05** photoless guard | `chk_verified_requires_photo` (0008) + 409 `PHOTO_REQUIRED` + queue red chip + clerk red copy | gate T9/T10; sweep Q6/Q10 = 0 |
+| **G2/SEC-02** magic bytes | `isEc8aMagic` (JPEG+WebP) → 415 `EC8A_BAD_FORMAT` + reason-coded denylist | gate T13 (415 ×2, 0 rows) |
+| **SEC-05** SMS HMAC | `users.sms_secret` (seeded ×3,979) → login → PWA `msgAuth` → `resultAuthOk` timingSafe | gate T12 (auth_failed vs recorded) + g2_drill PASS |
+| **G3** sweep | Q8 freshness clause + Q9 unflagged-overvotes + Q10 photoless-unbacked + Q11 missing-IP | psql 0 errors; Q8/Q9/Q10 = 0 |
+| auth carry | `auth.service.ts` login **and** refresh return `AgentIdentity.sms_secret` | live login → `sms_secret: 2c91bd95…` |
+| Gate | `shots/redteam_fixes.py` **T1–T14** (T9–T14 new), full scratch cleanup incl. `gatetest*` keys | **14/14 ALL PASS** |
+| Regressions | typecheck 6/6 · build (shared+core+pwa+dash) · pytest 19/19 · p1_receipt 19 · p1_nav 17 · p2_ux 18 · p2_batch2 16 · g2_drill PASS · sweep 0 errors | all green post-restart |

@@ -51,6 +51,8 @@ export interface AgentIdentity {
   full_name: string;
   role: UserRole;
   assigned_pu: AssignedPu;
+  /** SEC-05: per-agent HMAC key (32 hex) for the RES SMS msgAuth suffix. */
+  sms_secret?: string | null;
 }
 
 export interface AgentLoginResponse {
@@ -121,9 +123,12 @@ export interface ClerkQueueItem {
   rejected_votes: number;
   party_scores: Record<string, number>;
   anomaly_flags: AnomalyFlag[];
-  ec8a_sha256: string;
+  /** Null for photoless (SMS/USSD) rows — WF-05. */
+  ec8a_sha256: string | null;
   /** 15-minute presigned GET URL for visual inspection (TRD §2.4). */
-  ec8a_url: string;
+  ec8a_url: string | null;
+  /** WF-05: true when the row carries no EC8A photo (voice call-back chip). */
+  photo_missing: boolean;
   client_timestamp: string | null;
   server_timestamp: string;
 }

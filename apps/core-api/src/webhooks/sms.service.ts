@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Pool } from 'pg';
 import {
   evaluateAnomalies,
@@ -25,6 +26,8 @@ interface WhitelistedUser {
   id: string;
   role: string;
   assigned_pu_code: string | null;
+  /** SEC-05: per-agent HMAC key (32 hex) — null ⇒ results are rejected. */
+  sms_secret: string | null;
 }
 
 /**
@@ -63,8 +66,34 @@ export class SmsService {
         return this.handleCheckIn(payload, user, parsed.puCode, sender);
       case 'SOS':
         return this.handleSos(payload, user, parsed, sender);
-      case 'RESULT':
+      case 'RESULT': {
+        // SEC-05 (red-team): SIM-swap defense — a result is only accepted
+        // with the agent's per-agent msgAuth (HMAC-SHA256 over the signed
+        // body, first 6 hex). Fail-closed: no secret / bad auth ⇒ drop +
+        // audit + correction SMS. USSD is a structured menu (no free-text
+        // RES) and is covered by the WF-05 photoless call-back gate.
+        if (!this.resultAuthOk(user, parsed)) {
+          await this.audit.record({
+            actorUserId: user.id,
+            actorRole: user.role,
+            action: 'SMS_AUTH_FAILED',
+            entityType: 'agent_submissions',
+            entityId: webhookEventId(payload.id),
+            actorLabel: 'SMS_GATEWAY',
+            metadata: {
+              channel: 'SMS',
+              pu_code: user.assigned_pu_code,
+              has_secret: user.sms_secret !== null,
+            },
+          });
+          await this.gateway.send(
+            sender,
+            'ERR: bad message auth — open the Daura app and resend via SMS',
+          );
+          return { handled: 'auth_failed' };
+        }
         return this.handleResult(payload, user, parsed, sender);
+      }
       default: {
         const exhaustive: never = parsed;
         return exhaustive;
@@ -230,9 +259,24 @@ export class SmsService {
     return { handled: 'result_recorded' };
   }
 
+  /** SEC-05: verify the trailing 6-hex msgAuth against the agent's secret. */
+  private resultAuthOk(
+    user: WhitelistedUser,
+    parsed: Extract<ParsedSms, { kind: 'RESULT' }>,
+  ): boolean {
+    if (!parsed.auth || !user.sms_secret) return false;
+    const expected = createHmac('sha256', user.sms_secret)
+      .update(parsed.signed, 'utf8')
+      .digest('hex')
+      .slice(0, 6);
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(parsed.auth, 'utf8');
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
   private async whitelisted(phone: string): Promise<WhitelistedUser | null> {
     const { rows } = await this.pool.query<WhitelistedUser>(
-      `SELECT id, role, assigned_pu_code
+      `SELECT id, role, assigned_pu_code, sms_secret
          FROM users
         WHERE phone_e164 = $1 AND is_active AND role = 'PU_AGENT'`,
       [phone],

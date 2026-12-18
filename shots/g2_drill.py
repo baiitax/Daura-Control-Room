@@ -28,6 +28,22 @@ AUTH = ('daura-smoke', 'smoke-webhook-pass-32chars-ok')
 results = []
 
 
+def sign_res(msisdn: str, body: str) -> str:
+    """SEC-05: append the agent's 6-hex msgAuth —
+    HMAC-SHA256(sms_secret, body)[0:6], same as the PWA composer."""
+    import hashlib
+    import hmac as hmac_mod
+    secret = subprocess.run(
+        ['/home/user/.cache/pgstack/bin/psql',
+         'postgresql://daura@127.0.0.1:5433/daura_command', '-tAc',
+         f"SELECT sms_secret FROM users WHERE phone_e164 = '{msisdn}'"],
+        capture_output=True, text=True, check=True).stdout.strip()
+    assert secret, f'no sms_secret for {msisdn}'
+    auth = hmac_mod.new(secret.encode(), body.encode(),
+                        hashlib.sha256).hexdigest()[:6]
+    return f'{body} {auth}'
+
+
 def send_res_msisdn(msisdn: str, body: str, network: str) -> str:
     payload = json.dumps({
         'from': msisdn,
@@ -129,10 +145,14 @@ with sync_playwright() as p:
 
     # ---- network-side failover: MTN + Airtel MOs while data is dead ----
     mtn_text = send_res_msisdn(
-        '+2348031234575', 'RES 610 210 105 65 30 25', 'MTN(+234803...)')
+        '+2348031234575',
+        sign_res('+2348031234575', 'RES 610 210 105 65 30 25'),
+        'MTN(+234803...)')
     assert 'result_recorded' in mtn_text, f'MTN RES not acknowledged: {mtn_text}'
     airtel_text = send_res_msisdn(
-        '+2348021234567', 'RES 500 200 100 80 15 5', 'Airtel(+234802...)')
+        '+2348021234567',
+        sign_res('+2348021234567', 'RES 500 200 100 80 15 5'),
+        'Airtel(+234802...)')
     assert 'result_recorded' in airtel_text, f'Airtel RES not acknowledged: {airtel_text}'
 
     # ================= NETWORK RETURNS =================

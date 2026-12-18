@@ -146,6 +146,8 @@ No election-breaking arithmetic corruption or idempotency hole was found: the si
   -- afterState: { decision, notes, supersedes_submission_id }
   ```
 
+- **✅ Fixed (2026-12-18):** supersede UPDATE `RETURNING id` → `supersedes_submission_id` set in the same tx; audit `afterState` includes the link + `ip_address`. Proof: gate T9 + audit row `(sup=…, ip=127.0.0.1/32)`.
+
 ---
 
 **[WF-05] P2 · Workflow — Photoless (SMS/USSD) rows can be marked `VERIFIED` with no EC8A evidence and no enforced call-back**
@@ -161,6 +163,8 @@ No election-breaking arithmetic corruption or idempotency hole was found: the si
            OR (clerk_notes IS NOT NULL AND clerk_notes ILIKE '%call-back confirmed%'));
   ```
   plus a red "NO PHOTO — voice call-back required" chip in the queue DTO (`clerk.service.ts:104-123`).
+
+- **✅ Fixed (2026-12-18):** CHECK `chk_verified_requires_photo` (0008, 0 pre-check violations) + service guard (409 `PHOTO_REQUIRED` unless `photoless_call_back` + `/call-back confirmed/i` notes) + queue `photo_missing` red chip + clerk-detail red copy. Proof: gate T9/T10; sweep Q6/Q10 = 0.
 
 ---
 
@@ -280,6 +284,8 @@ No election-breaking arithmetic corruption or idempotency hole was found: the si
 - **Impact:** PRD FR-3.3 / Section 84 asks every critical action to carry actor+IP+server UTC; a contested verification cannot be traced to a source address. (`ip_address` column exists — `0006:93` area — and is `NULL`-able, so no schema blocker.)
 - **Remediation:** thread `RequestMeta` (as `field.controller.ts` does) into `verify()`, `incidents.update()`, `irev.resolve()` and pass `ipAddress: meta.ip`.
 
+- **✅ Fixed (2026-12-18):** `common/request-meta.ts` `metaOf()` threaded through clerk verify/reject, incident create/dispatch/resolve, IReV resolve, reconciliation resolve. Proof: gate T11 (all three actions carry `127.0.0.1/32`); sweep Q11 = pre-patch history only.
+
 ---
 
 **[SEC-05] P2 · Security — SIM-swap / MSISDN spoofing on the SMS failover channel (no second factor on inbound results)**
@@ -287,6 +293,8 @@ No election-breaking arithmetic corruption or idempotency hole was found: the si
 - **Location:** `sms.service.ts:46-53` (whitelist = `phone_e164` match only), `handleResult` at 158+ accepts tallies from any message from that MSISDN; USSD identical (`ussd.service.ts:232`).
 - **Proof:** attacker ports the agent's line (Nigerian SIM-swap is an explicit election attack) → sends `RES 999 400 300 200 99 0` → row created as that agent, anomalies flagged only if arithmetic trips; clerk voice call-back is *runbook*, not code (`WF-05`).
 - **Remediation:** per-agent SMS HMAC: seed `users.sms_secret` (32 hex), PWA shows it once; grammar becomes `RES <acc> … <6-hex msgAuth>` — `parseSms` verifies with `timingSafeEqual` before insert; until then, force `channel='SMS'` rows to `needs_callback` UI gating (WF-05 patch does this).
+
+- **✅ Fixed (2026-12-18):** `users.sms_secret` seeded (0008), returned on agent login/refresh (`AgentIdentity.sms_secret`), PWA computes `msgAuth` (HMAC-SHA256[:6] hex), `parseSms` optional 6-hex auth + `resultAuthOk` `timingSafeEqual` → unsigned/wrong = audit `SMS_AUTH_FAILED` + correction SMS, no row. Proof: gate T12 + g2_drill signed RES.
 
 ---
 
@@ -555,9 +563,35 @@ SELECT action, count(*) FROM audit_logs
                   'INCIDENT_DISPATCHED','INCIDENT_RESOLVED','RECONCILIATION_RESOLVED')
    AND ip_address IS NULL GROUP BY 1;
 
--- Q8 [SEC-02] orphan evidence objects (bucket export vs table, run as job)
-SELECT k FROM r2_keys k LEFT JOIN agent_submissions s ON s.ec8a_file_key = k.key
- WHERE s.id IS NULL AND k.key LIKE 'agent/%' AND k.age > interval '48 hours';
+-- Q8 [SEC-02/06] verified rows where IReV is NOT older than the agent basis
+--  (freshness: only when no agent row was computed after the IReV discovery —
+--   the pre-poll clause; orphan-bucket scan dropped: s3mock 501-deletes + seed
+--   strays made it flaky — T13 covers proof instead)
+SELECT pu_code, i.discovered_at AS irev_at, r.computed_at AS agent_at, r.state
+  FROM reconciliation_snapshots r
+  JOIN irev_snapshots i ON i.id = r.irev_snapshot_id
+ WHERE r.state = 'IREV_AHEAD' AND r.resolved_at IS NULL
+   AND NOT EXISTS (
+     SELECT 1 FROM agent_submissions a
+      WHERE a.pu_code = r.pu_code AND a.verification_status = 'VERIFIED'
+        AND a.server_timestamp > i.discovered_at);
+
+-- Q9 [INV-1] over-voting rows missing the OVER_VOTING flag (target 0)
+SELECT count(*) FROM agent_submissions
+ WHERE valid_votes + rejected_votes > accredited_voters
+   AND NOT ('OVER_VOTING' = ANY(anomaly_flags));
+
+-- Q10 [WF-05] VERIFIED photoless rows without a call-back note (target 0)
+SELECT count(*) FROM agent_submissions
+ WHERE verification_status = 'VERIFIED' AND ec8a_file_key IS NULL
+   AND (clerk_notes IS NULL OR clerk_notes NOT ILIKE '%call-back confirmed%');
+
+-- Q11 [SEC-04] critical audit actions missing ip (target 0 post-patch;
+--  historical NULLs stay — append-only)
+SELECT action, count(*) FROM audit_logs
+ WHERE action IN ('SUBMISSION_VERIFIED','SUBMISSION_REJECTED',
+                  'INCIDENT_DISPATCHED','INCIDENT_RESOLVED','RECONCILIATION_RESOLVED')
+   AND ip_address IS NULL GROUP BY 1;
 ```
 
 ### 4.4 E2E / chaos (extend the Playwright gates)
@@ -569,6 +603,8 @@ SELECT k FROM r2_keys k LEFT JOIN agent_submissions s ON s.ec8a_file_key = k.key
 | **T12 [WF-09] revocation** | set `is_active=false` → next refresh 401; after patch, next API call within TTL also 401 (or socket closed within 60 s). |
 | **T13 regression battery** | `p1_receipt_outbox.py` 19/19 · `p1_offline_nav.py` 17/17 · `p2_result_ux.py` 18/18 · `p2_batch2.py` 16/16 · `pytest -q` 19/19 · `npx turbo run typecheck --concurrency=1` 6/6 — all must stay green after patches. |
 
+> **Implemented (2026-12-18):** the planned numbering above was superseded by the live gate `shots/redteam_fixes.py` — **T1–T14, ALL PASS**: T1 SEC-01 scope · T2 WF-02 basis preference · T3 SEC-02 size+denylist · T4 WF-01 verify→drain→MATCHED · T5 CALC-03 latest-per-PU · T6 CALC-01 PU basis · T7 CALC-02 dedup · T8 CALC-04 photo-only KPI · T9 WF-04 chain + T10 WF-05 guard · T11 SEC-04 IP · T12 SEC-05 HMAC · T13 SEC-02 magic · T14 G0 drain crash-safety · health. Plus `pwa_audit.py` PASS and `g2_drill.py` PASS (signed RES).
+
 ### 4.5 Fix-order recommendation (minimum path to READY)
 
 1. **SEC-01** (one query + controller param) — hours.
@@ -578,7 +614,7 @@ SELECT k FROM r2_keys k LEFT JOIN agent_submissions s ON s.ec8a_file_key = k.key
 5. **WF-04, WF-05, SEC-04, SEC-05** before opening the polls (evidence integrity + call-back enforcement).
 6. P3s into the post-election hardening backlog.
 
-#### Resolution (2026-12-18) — items 1–4 shipped
+#### Resolution (2026-12-18) — items 1–4 shipped; item 5 (pre-poll backlog) shipped same day
 
 | Item | Fix (files) | Proof |
 |---|---|---|
@@ -586,6 +622,13 @@ SELECT k FROM r2_keys k LEFT JOIN agent_submissions s ON s.ec8a_file_key = k.key
 | **SEC-02** | `field.service.ts` HeadObject content-length probe **before** `hashObject` (no buffering of oversized bodies), best-effort `deleteObject` sweep + `ec8a:rejected:` denylist (24 h) so retries stay rejected even where DELETE is unsupported (s3mock returns 501); `r2.service.ts` gained `headObject`/`deleteObject` | T3: 300 KB upload → commit **413 `EC8A_TOO_LARGE` twice**, zero rows stored, field-api healthy |
 | **WF-01+WF-02+CALC-03** (one subsystem) | `clerk.service.ts` verify SADDs `irev:recompute`; `tasks.py` beat `drain-recompute` (30 s) + `recompute_pu` task (reconciles from stored OCR consensus + the **new** verified basis, never re-OCR); `db.py` `latest_agent_submission` prefers `VERIFIED` over newer `REJECTED_UNCLEAR`; `irev.service.ts` list = `DISTINCT ON (pu_code)` latest verdict | T2 basis-preference ✓; T4 verify → dirty-set → drain → `MATCHED` with `agent_submission_id` = new basis ✓; T5: 12 historical rows of `20/10/01/004` collapse to 1, `total == distinct` ✓ (live drain observed: set emptied in <13 s) |
 | **CALC-01/02/04** | `dashboard.service.ts`: `verified_pct` on **PU basis**; `open_discrepancies` + per-LGA critical map status from latest-per-PU, unresolved only; EC8A ≤20 min KPI counts **photo-bearing** first submissions only (`ec8a_file_key IS NOT NULL`) | T6 `verified_pct ==` PU-basis SQL (row basis differs) ✓; T7 `counts.open_discrepancies ==` deduped SQL with raw≠dedup discriminant + resolved-critical no longer paints LGA RED ✓; T8 KPI == photo-only SQL, photoless-SMS-first PU excluded (any-basis would include it) ✓ |
+| **WF-04** | `clerk.service.ts` supersede UPDATE returns `id` → stamps `supersedes_submission_id` on the new row in the same tx; audit `afterState` carries `supersedes_submission_id` + `ip_address`; `agent_submissions` insert in verify passes the link | T9: photoless seed verified → second verify flips first row `SUPERSEDED`, `supersedes == sub_id`, audit row has ip `127.0.0.1/32` ✓ |
+| **WF-05** | `chk_verified_requires_photo` CHECK (0008) + clerk-service guard → 409 `PHOTO_REQUIRED` unless `photoless_call_back: true` **and** notes match `/call-back confirmed/i`; queue DTO `photo_missing` + red `NO PHOTO — voice call-back required` chip; clerk detail shows red copy + call-back number instead of `<img>` when `ec8a_url` is null | T9: queue `photo_missing=true` + red chip → plain verify 409 → override verifies ✓; Q6 (sweep) = 0 ✓; migration pre-check 0 violations ✓ |
+| **SEC-04** | `common/request-meta.ts` `metaOf(req)` — clerk verify/reject, incident create/dispatch/resolve, IReV resolve, reconciliation resolve all pass `ipAddress`/`userAgent` into `audit.record` | T11: seeded `INCIDENT_DISPATCHED` + `INCIDENT_RESOLVED` + `RECONCILIATION_RESOLVED` rows all carry `127.0.0.1/32` ✓; Q7 now shows only pre-patch historical NULLs (append-only) |
+| **SEC-05** | `users.sms_secret` (0008, per-agent unique 32-hex seed, seeded for all 3,979 agents) → `AgentIdentity.sms_secret` on login/refresh → PWA `msgAuth` = HMAC-SHA256(secret, canonical body)[:6] appended as 6-hex; `parseSms` optional 6-hex auth + `resultAuthOk` `timingSafeEqual` — missing/wrong → audit `SMS_AUTH_FAILED` + correction SMS, **no row** | T12: wrong (`ffffff`) + unsigned RES → 200 `auth_failed`, audit delta +2, 0 rows; correct `RES 77701 … <6hex>` → `result_recorded`, exactly 1 row ✓; live login returns `sms_secret` ✓; g2_drill PASS with signed RES |
+| **SEC-02 (magic, residual)** | `isEc8aMagic()` — first 12 bytes must be `FFD8FF` (JPEG) or `RIFF….WEBP` (WebP); reject **before** presign (denylist `BAD_FORMAT`) and again at commit (415 `EC8A_BAD_FORMAT`) | T13: 1 KB non-image `.webp` → 415 + denylist + 0 rows, repeat commit still 415, never stored; valid `RIFF…WEBPVP8` header commits (tracked + cleaned) ✓ |
+| **G0 (WF-01 crash-safety)** | `tasks.py`: `_read_recompute` = `SRANDMEMBER` (read-then-ack), `_recompute_succeeded` `SREM` **after** DB commit, `_recompute_failed` `HINCRBY irev:recompute:tries` → ≥3 strikes → dead set; `drain_recompute` no longer pops | T14: fail keeps member + `tries=1`; success acks; 3-strikes dead-letter; end-to-end `recompute_pu.apply()` acks ✓ (gate patches to `irev:recompute:gatetest*` keys, cleanup removes them) |
+| **G3 (sweep)** | `infra/audit/election_day_sweep.sql`: Q8 freshness clause (exclude agent newer than IReV discovery), **Q9** unflagged over-votes (target 0), **Q10** photoless rows marked VERIFIED without call-back note (target 0), **Q11** critical audit actions with NULL `ip_address` (pre-patch rows expected — append-only) | psql run 0 errors; Q8=0, Q9=0, Q10=0, Q11 = 73/73/5/17 historical only |
 
 Regressions all green after the batch: typecheck **6/6**, worker pytest **19/19**, `p1_receipt_outbox` **19/19**, `p1_offline_nav` **17/17**, `p2_result_ux` **18/18**, `p2_batch2` **16/16**, new `redteam_fixes` **9/9**.
 

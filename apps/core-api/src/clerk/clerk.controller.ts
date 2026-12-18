@@ -6,8 +6,11 @@ import {
   ParseUUIDPipe,
   Patch,
   Query,
+  Req,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import { ClerkService } from './clerk.service';
+import { metaOf } from '../common/request-meta';
 import { Capabilities, CurrentUser, type AuthenticatedUser } from '../common/guards/tokens';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import {
@@ -34,7 +37,8 @@ export class ClerkController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body(new ZodValidationPipe(clerkVerifyRequestSchema)) dto: ClerkVerifyRequest,
     @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
   ) {
-    return this.clerk.verify(id, dto, user);
+    return this.clerk.verify(id, dto, user, metaOf(req));
   }
 }

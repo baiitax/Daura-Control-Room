@@ -1,5 +1,16 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Query,
+  Req,
+} from '@nestjs/common';
+import type { Request } from 'express';
 import { IrevService } from './irev.service';
+import { metaOf } from '../common/request-meta';
 import { Capabilities, CurrentUser, type AuthenticatedUser } from '../common/guards/tokens';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import {
@@ -35,7 +46,8 @@ export class IrevController {
     @Body(new ZodValidationPipe(reconciliationResolveRequestSchema))
     dto: ReconciliationResolveRequest,
     @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
   ) {
-    return this.irev.resolve(id, dto, user);
+    return this.irev.resolve(id, dto, user, metaOf(req));
   }
 }

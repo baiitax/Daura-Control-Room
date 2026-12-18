@@ -149,6 +149,11 @@ export default function ClerkPage() {
                     ⚠ {item.anomaly_flags.join(', ')}
                   </p>
                 )}
+                {item.photo_missing && (
+                  <p className="mt-1 text-[11px] font-bold text-[#f87171]">
+                    NO PHOTO — voice call-back required
+                  </p>
+                )}
               </button>
             </li>
           ))}
@@ -209,20 +214,30 @@ export default function ClerkPage() {
                   </div>
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto bg-[#0a1f33] p-3">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- presigned evidence URL */}
-                  <img
-                    src={selected.ec8a_url}
-                    alt={`Form EC8A for ${selected.pu_code}`}
-                    className="mx-auto max-w-full rounded transition-transform"
-                    style={{
-                      transform: `scale(${zoom}) rotate(${rotate}deg)`,
-                      filter: `brightness(${brightness}%)`,
-                    }}
-                  />
+                  {selected.ec8a_url ? (
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element -- presigned evidence URL */}
+                      <img
+                        src={selected.ec8a_url}
+                        alt={`Form EC8A for ${selected.pu_code}`}
+                        className="mx-auto max-w-full rounded transition-transform"
+                        style={{
+                          transform: `scale(${zoom}) rotate(${rotate}deg)`,
+                          filter: `brightness(${brightness}%)`,
+                        }}
+                      />
+                    </>
+                  ) : (
+                    <p className="p-6 text-center text-sm font-bold text-[#f87171]">
+                      NO PHOTO — voice call-back required before this row can
+                      be verified
+                    </p>
+                  )}
                 </div>
                 <div className="border-t border-white/10 px-4 py-2 text-[11px] text-white/40">
-                  SHA-256 {selected.ec8a_sha256.slice(0, 24)}… · 15-min signed
-                  URL
+                  {selected.ec8a_sha256
+                    ? `SHA-256 ${selected.ec8a_sha256.slice(0, 24)}… · 15-min signed URL`
+                    : 'No EC8A evidence attached (SMS/USSD row)'}
                 </div>
               </div>
 

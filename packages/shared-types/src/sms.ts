@@ -6,7 +6,12 @@
  *
  *   Check-in : IN <PU_CODE>
  *   Incident : SOS <TYPE_CODE> <SHORT_NOTE>
- *   Result   : RES <ACCREDITED> <P1> <P2> <P3> <OTHERS> <REJECTED>
+ *   Result   : RES <ACCREDITED> <P1> <P2> <P3> <OTHERS> <REJECTED> [<MSGAUTH>]
+ *
+ * SEC-05 (red-team): results carry an optional trailing 6-hex msgAuth —
+ * HMAC-SHA256(sms_secret, <body-without-auth>)[0:6]. The webhook REJECTS
+ * result messages without it (fail-closed); `signed` is the exact string
+ * the HMAC is computed over.
  *
  * RES slot mapping: P1→APC, P2→PDP, P3→NNPP (declared below so the mapping is
  * a single audited constant). LP votes are folded into <OTHERS> by the agent
@@ -36,9 +41,9 @@ export type SosTypeCode = keyof typeof SOS_TYPE_CODES;
 
 export const CHECK_IN_SMS_REGEX = /^IN\s+(20\/\d{2}\/\d{2}\/\d{3})$/;
 export const SOS_SMS_REGEX = /^SOS\s+([A-Z]{2,10})(?:\s+([\s\S]{1,160}))?$/;
-/** RES <ACCREDITED> <P1> <P2> <P3> <OTHERS> <REJECTED> — six figures. */
+/** RES <ACCREDITED> <P1> <P2> <P3> <OTHERS> <REJECTED> [<[0-9a-f]{6}>]. */
 export const RESULT_SMS_REGEX =
-  /^RES\s+(\d{1,5})\s+(\d{1,5})\s+(\d{1,5})\s+(\d{1,5})\s+(\d{1,5})\s+(\d{1,5})$/;
+  /^RES\s+(\d{1,5})\s+(\d{1,5})\s+(\d{1,5})\s+(\d{1,5})\s+(\d{1,5})\s+(\d{1,5})(?:\s+([0-9a-fA-F]{6}))?$/;
 
 export type ParsedSms =
   | { readonly kind: 'CHECK_IN'; readonly puCode: string }
@@ -54,6 +59,10 @@ export type ParsedSms =
       readonly rejected: number;
       readonly valid: number;
       readonly partyScores: Record<SmsResultParty | 'LP' | 'OTHERS', number>;
+      /** SEC-05: trailing 6-hex msgAuth (null = legacy unsigned message). */
+      readonly auth: string | null;
+      /** SEC-05: exact body the msgAuth HMAC is computed over. */
+      readonly signed: string;
     };
 
 /** Parse one inbound SMS body. Returns `null` for unrecognized grammar. */
@@ -99,11 +108,16 @@ export function parseSms(raw: string): ParsedSms | null {
       return null;
     }
     const valid = p1 + p2 + p3 + others;
+    const authRaw = result[7];
+    const auth = typeof authRaw === 'string' ? authRaw.toLowerCase() : null;
+    const signed = auth !== null ? text.replace(/\s+[0-9a-fA-F]{6}$/, '') : text;
     return {
       kind: 'RESULT',
       accredited,
       rejected,
       valid,
+      auth,
+      signed,
       partyScores: {
         APC: p1,
         PDP: p2,

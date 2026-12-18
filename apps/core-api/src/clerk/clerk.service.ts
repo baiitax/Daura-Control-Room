@@ -13,6 +13,7 @@ import type {
 } from '@daura/shared-types';
 import { redisKeys } from '@daura/shared-types';
 import { PG_POOL } from '../db/pg.module';
+import type { RequestMeta } from '../common/request-meta';
 import { REDIS_CLIENT } from '../db/redis.module';
 import { AuditService } from '../common/audit/audit.module';
 import { GatewayService } from '../webhooks/gateway.service';
@@ -35,8 +36,8 @@ interface QueueRow {
   rejected_votes: number;
   party_scores: Record<string, number>;
   anomaly_flags: string[];
-  ec8a_sha256: string;
-  ec8a_file_key: string;
+  ec8a_sha256: string | null;
+  ec8a_file_key: string | null;
   client_timestamp: Date | null;
   server_timestamp: Date;
 }
@@ -115,7 +116,11 @@ export class ClerkService {
         party_scores: row.party_scores,
         anomaly_flags: row.anomaly_flags as ClerkQueueItem['anomaly_flags'],
         ec8a_sha256: row.ec8a_sha256,
-        ec8a_url: await this.r2.presignGet(row.ec8a_file_key),
+        ec8a_url: row.ec8a_file_key
+          ? await this.r2.presignGet(row.ec8a_file_key)
+          : null,
+        // WF-05: photoless rows surface a red call-back chip on the desk.
+        photo_missing: row.ec8a_file_key == null,
         client_timestamp: row.client_timestamp
           ? row.client_timestamp.toISOString()
           : null,
@@ -129,11 +134,14 @@ export class ClerkService {
     submissionId: string,
     dto: ClerkVerifyRequest,
     user: AuthenticatedUser,
+    meta: RequestMeta,
   ): Promise<{ submission_id: string; verification_status: string }> {
     let ec8aHash = '';
     let lgaCode = '';
     let agentPhone: string | null = null;
     let puCode = '';
+    // WF-04: the row this decision supersedes (chain-of-custody link).
+    let supersedesId: string | null = null;
 
     const client = await this.pool.connect();
     try {
@@ -145,13 +153,14 @@ export class ClerkService {
         lga_code: string;
         verification_status: string;
         ec8a_sha256: string;
+        ec8a_file_key: string | null;
         valid_votes: number;
         agent_phone: string | null;
         party_scores: Record<string, number>;
       }>(
         `SELECT s.id, s.pu_code, s.lga_id, l.code AS lga_code,
                 s.verification_status::text AS verification_status,
-                s.ec8a_sha256, s.valid_votes, s.party_scores,
+                s.ec8a_sha256, s.ec8a_file_key, s.valid_votes, s.party_scores,
                 u.phone_e164 AS agent_phone
            FROM agent_submissions s
            JOIN lgas l ON l.id = s.lga_id
@@ -181,26 +190,46 @@ export class ClerkService {
       puCode = submission.pu_code;
 
       if (dto.decision === 'VERIFIED') {
+        // WF-05 (red-team): photoless (SMS/USSD) rows need the explicit
+        // voice call-back override — evidence or a recorded call-back,
+        // enforced again by chk_verified_requires_photo (0008).
+        if (
+          !submission.ec8a_file_key &&
+          (!dto.photoless_call_back ||
+            !dto.notes ||
+            !/call-back confirmed/i.test(dto.notes))
+        ) {
+          throw new ConflictException({
+            code: 'PHOTO_REQUIRED',
+            message:
+              'No EC8A photo on this row — set photoless_call_back and record notes containing "call-back confirmed"',
+          });
+        }
         // One VERIFIED per PU (partial UNIQUE): supersede any previous one —
         // never silently drop it (both rows stay in history, SUPERSEDED keeps
         // the evidence chain intact).
-        await client.query(
+        const { rows: superseded } = await client.query<{ id: string }>(
           `UPDATE agent_submissions
               SET verification_status = 'SUPERSEDED', updated_at = NOW()
             WHERE pu_code = $1
               AND verification_status = 'VERIFIED'
-              AND id <> $2`,
+              AND id <> $2
+          RETURNING id`,
           [submission.pu_code, submissionId],
         );
+        // WF-04 (red-team): stamp the revision chain on the new row so a
+        // reviewer can machine-link "what did this replace?".
+        supersedesId = superseded[0]?.id ?? null;
         await client.query(
           `UPDATE agent_submissions
               SET verification_status = 'VERIFIED',
                   clerk_user_id = $2,
                   clerk_notes = $3,
+                  supersedes_submission_id = COALESCE($4, supersedes_submission_id),
                   verified_at = NOW(),
                   updated_at = NOW()
             WHERE id = $1`,
-          [submissionId, user.sub, dto.notes ?? null],
+          [submissionId, user.sub, dto.notes ?? null, supersedesId],
         );
       } else if (dto.decision === 'REJECTED_UNCLEAR') {
         await client.query(
@@ -246,7 +275,14 @@ export class ClerkService {
       entityType: 'agent_submissions',
       entityId: submissionId,
       fileSha256: ec8aHash,
-      afterState: { decision: dto.decision, notes: dto.notes ?? null },
+      ipAddress: meta.ip,
+      userAgent: meta.userAgent,
+      afterState: {
+        decision: dto.decision,
+        notes: dto.notes ?? null,
+        // WF-04: which submission this decision replaced (chain of custody).
+        supersedes_submission_id: supersedesId,
+      },
     });
 
     // WF-01 (red-team): the reconciliation basis row just changed state —

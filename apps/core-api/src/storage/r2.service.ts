@@ -60,6 +60,17 @@ export class R2Service {
     );
   }
 
+  /** Full object bytes — SEC-02 magic-byte probe. Only called after the
+   *  Content-Length cap, so the read is bounded by MAX_EC8A_BYTES. */
+  async getObjectBytes(key: string): Promise<Buffer> {
+    const res = await this.client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+    const body = res.Body;
+    if (!body) return Buffer.alloc(0);
+    return Buffer.from(await body.transformToByteArray());
+  }
+
   /** Content-Length probe — lets commit reject oversized uploads BEFORE
    *  buffering the object (SEC-02 red-team: hashObject DoS). */
   async headObject(key: string): Promise<{ contentLength: number }> {

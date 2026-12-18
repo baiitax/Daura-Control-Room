@@ -1,5 +1,16 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Query,
+  Req,
+} from '@nestjs/common';
+import type { Request } from 'express';
 import { IncidentsService } from './incidents.service';
+import { metaOf } from '../common/request-meta';
 import { Capabilities, CurrentUser, type AuthenticatedUser } from '../common/guards/tokens';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import {
@@ -30,7 +41,8 @@ export class IncidentsController {
     @Body(new ZodValidationPipe(incidentUpdateRequestSchema))
     dto: IncidentUpdateRequest,
     @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
   ) {
-    return this.incidents.update(id, dto, user);
+    return this.incidents.update(id, dto, user, metaOf(req));
   }
 }

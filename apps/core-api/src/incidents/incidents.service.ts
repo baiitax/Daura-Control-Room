@@ -13,6 +13,7 @@ import type {
   UserRole,
 } from '@daura/shared-types';
 import { PG_POOL } from '../db/pg.module';
+import type { RequestMeta } from '../common/request-meta';
 import { AuditService } from '../common/audit/audit.module';
 import { SocketIoService } from '../socket/socket.service';
 import { R2Service } from '../storage/r2.service';
@@ -133,6 +134,7 @@ export class IncidentsService {
     incidentId: string,
     dto: IncidentUpdateRequest,
     user: AuthenticatedUser,
+    meta: RequestMeta,
   ): Promise<IncidentDto> {
     if (user.role === 'WARD_SUP') {
       // Ward supervisors may observe but never dispatch (PRD §3 matrix).
@@ -229,6 +231,8 @@ export class IncidentsService {
             : 'INCIDENT_RESOLVED',
         entityType: 'incidents',
         entityId: incidentId,
+        ipAddress: meta.ip,
+        userAgent: meta.userAgent,
         beforeState: { status: incident.status },
         afterState: { status: dto.status, note: dto.note ?? null },
         metadata: assignedTo ? { assigned_to: assignedTo } : undefined,

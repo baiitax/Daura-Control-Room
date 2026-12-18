@@ -56,9 +56,12 @@ export function SyncBadge() {
           if (session) {
             // P2-11: prefill from what is actually stuck — a pending
             // result becomes RES …, otherwise the plain IN check-in.
-            void latestUnsentResult().then((row) => {
+            void latestUnsentResult().then(async (row) => {
               const body = row
-                ? buildResSmsFromPayload(row.payload)
+                ? await buildResSmsFromPayload(
+                    row.payload,
+                    session.agent.sms_secret,
+                  )
                 : buildCheckInSms(session.agent.assigned_pu.pu_code);
               document.documentElement.dataset.weakSms = body;
               openSmsComposer(body);

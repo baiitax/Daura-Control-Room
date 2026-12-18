@@ -15,9 +15,34 @@ export interface ResultFigures {
   others: number;
 }
 
-export function buildResSms(figures: ResultFigures): string {
+/**
+ * SEC-05 (red-team): msgAuth = HMAC-SHA256(sms_secret, <body-without-auth>)[0:6].
+ * crypto.subtle is async, so the RES builders return a Promise. Without a
+ * secret the message goes out unsigned — the gateway rejects it fail-closed
+ * (the secret always arrives with the login response).
+ */
+async function msgAuth(signed: string, secret: string | null | undefined): Promise<string> {
+  if (!secret) return '';
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(signed)));
+  return Array.from(mac.slice(0, 3))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function buildResSms(
+  figures: ResultFigures,
+  smsSecret?: string | null,
+): Promise<string> {
   const others = figures.lp + figures.others;
-  return [
+  const signed = [
     'RES',
     figures.accredited,
     figures.apc,
@@ -26,6 +51,8 @@ export function buildResSms(figures: ResultFigures): string {
     others,
     figures.rejected,
   ].join(' ');
+  const auth = await msgAuth(signed, smsSecret);
+  return auth ? `${signed} ${auth}` : signed;
 }
 
 export function buildCheckInSms(puCode: string): string {
@@ -36,22 +63,28 @@ export function buildCheckInSms(puCode: string): string {
  * P2-11: compose `RES …` straight from an unsent outbox payload (the
  * weak-signal tap must prefill whatever is actually stuck, not always IN).
  */
-export function buildResSmsFromPayload(payload: Record<string, unknown>): string {
+export async function buildResSmsFromPayload(
+  payload: Record<string, unknown>,
+  smsSecret?: string | null,
+): Promise<string> {
   const scores = (payload.party_scores ?? {}) as Record<string, unknown>;
   const n = (value: unknown): number => {
     const parsed = Number(value);
     return Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : 0;
   };
-  return buildResSms({
-    accredited: n(payload.accredited_voters),
-    valid: n(payload.valid_votes),
-    rejected: n(payload.rejected_votes),
-    apc: n(scores.APC),
-    pdp: n(scores.PDP),
-    nnpp: n(scores.NNPP),
-    lp: n(scores.LP),
-    others: n(scores.OTHERS),
-  });
+  return buildResSms(
+    {
+      accredited: n(payload.accredited_voters),
+      valid: n(payload.valid_votes),
+      rejected: n(payload.rejected_votes),
+      apc: n(scores.APC),
+      pdp: n(scores.PDP),
+      nnpp: n(scores.NNPP),
+      lp: n(scores.LP),
+      others: n(scores.OTHERS),
+    },
+    smsSecret,
+  );
 }
 
 /** Opens the device SMS composer with the coded message pre-filled. */

@@ -340,6 +340,12 @@ export type ResultCommitResponseData = z.infer<
 export const clerkVerifyRequestSchema = z.object({
   decision: clerkDecisionSchema,
   notes: z.string().max(2000).optional(),
+  /**
+   * WF-05 (red-team): explicit clerk override for verifying a photoless
+   * (SMS/USSD) row — requires `notes` recording the voice call-back
+   * ("call-back confirmed …"), enforced by chk_verified_requires_photo.
+   */
+  photoless_call_back: z.boolean().optional(),
 });
 
 export const clerkQueueQuerySchema = z.object({

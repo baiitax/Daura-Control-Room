@@ -269,19 +269,56 @@ def _deskew(image_bytes: bytes) -> bytes:
 # ---------------------------------------------------------------------------
 
 RECOMPUTE_SET = "irev:recompute"
+# WF-01 (red-team): members are READ, never popped up-front. recompute_pu
+# acks (SREM) only AFTER the reconcile transaction commits to Postgres; a
+# failed attempt increments a try counter and leaves the member in place so
+# the next beat cycle retries it. After RECOMPUTE_MAX_TRIES the PU moves to
+# the dead set — visible, never silently lost.
+RECOMPUTE_TRIES = "irev:recompute:tries"
+RECOMPUTE_DEAD = "irev:recompute:dead"
+RECOMPUTE_MAX_TRIES = 3
 
 
-def _pop_recompute(limit: int = 200) -> list[str]:
-    """Atomically drain up to `limit` dirty PUs from the set."""
+def _redis():
     import redis as redis_lib
 
-    r = redis_lib.Redis.from_url(settings.redis_url, socket_connect_timeout=2)
-    members = r.spop(RECOMPUTE_SET, limit) or []
+    return redis_lib.Redis.from_url(settings.redis_url, socket_connect_timeout=2)
+
+
+def _read_recompute(limit: int = 200) -> list[str]:
+    """Non-destructive read of up to `limit` dirty PUs.
+
+    The member is removed only by `_recompute_succeeded` after the Postgres
+    commit inside `recompute_pu` (at-least-once: a crash before the ack
+    re-dispatches, and the upsert makes the duplicate harmless).
+    """
+    r = _redis()
+    members = r.srandmember(RECOMPUTE_SET, limit) or []
     if isinstance(members, (bytes, str)):
         members = [members]
     return [
         m.decode() if isinstance(m, bytes) else str(m) for m in members
     ]
+
+
+def _recompute_succeeded(pu_code: str) -> None:
+    """Ack AFTER commit: drop the dirty flag + clear the try counter."""
+    r = _redis()
+    r.srem(RECOMPUTE_SET, pu_code)
+    r.hdel(RECOMPUTE_TRIES, pu_code)
+
+
+def _recompute_failed(pu_code: str) -> bool:
+    """Record a failed attempt. Returns True when the PU is dead-lettered."""
+    r = _redis()
+    tries = int(r.hincrby(RECOMPUTE_TRIES, pu_code, 1))
+    r.expire(RECOMPUTE_TRIES, 86_400)
+    if tries >= RECOMPUTE_MAX_TRIES:
+        r.srem(RECOMPUTE_SET, pu_code)
+        r.hdel(RECOMPUTE_TRIES, pu_code)
+        r.sadd(RECOMPUTE_DEAD, pu_code)
+        return True
+    return False
 
 
 def recompute_pu_sync(pu_code: str) -> dict:
@@ -311,15 +348,29 @@ def recompute_pu_sync(pu_code: str) -> dict:
 @celery_app.task(name="irev_worker.tasks.recompute_pu", bind=True, max_retries=3)
 def recompute_pu(self, pu_code: str) -> dict:
     try:
-        return recompute_pu_sync(pu_code)
+        # Commits the new verdict to Postgres inside reconcile_snapshot.
+        result = recompute_pu_sync(pu_code)
     except Exception as exc:  # noqa: BLE001 — celery retry wants any error
-        log.warning("recompute %s failed: %s", pu_code, exc)
+        if _recompute_failed(pu_code):
+            log.error(
+                "recompute %s dead-lettered after %d attempts: %s",
+                pu_code,
+                RECOMPUTE_MAX_TRIES,
+                exc,
+            )
+            return {"status": "dead", "pu_code": pu_code, "error": str(exc)}
+        log.warning("recompute %s failed (dirty flag kept for retry): %s", pu_code, exc)
         raise self.retry(exc=exc, countdown=30)
+    # WF-01: ack only now that Postgres has the new verdict.
+    _recompute_succeeded(pu_code)
+    return result
 
 
 @celery_app.task(name="irev_worker.tasks.drain_recompute")
 def drain_recompute() -> dict:
-    pus = _pop_recompute()
+    # Non-destructive read — duplicates across cycles are safe (idempotent
+    # upsert) and a member can never be lost before its commit.
+    pus = _read_recompute()
     for pu_code in pus:
         recompute_pu.delay(pu_code)
     if pus:

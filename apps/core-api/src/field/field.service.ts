@@ -5,6 +5,7 @@ import {
   NotFoundException,
   PayloadTooLargeException,
   UnprocessableEntityException,
+  UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import type { Pool } from 'pg';
 import type Redis from 'ioredis';
@@ -41,6 +42,25 @@ const MAX_EC8A_BYTES = 256 * 1024;
  *  through even when the store sweep (DeleteObject) is unsupported/fails. */
 const EC8A_REJECTED_PREFIX = 'ec8a:rejected:';
 const EC8A_REJECTED_TTL_SEC = 86_400;
+
+/**
+ * SEC-02 (red-team): magic-byte validation — the declared Content-Type is
+ * client input, so the stored bytes must actually match an EC8A format
+ * (presign for purpose=ec8a accepts image/jpeg or image/webp only).
+ */
+function isEc8aMagic(b: Buffer): boolean {
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+    return true; // JPEG SOI
+  }
+  if (
+    b.length >= 12 &&
+    b.subarray(0, 4).toString('latin1') === 'RIFF' &&
+    b.subarray(8, 12).toString('latin1') === 'WEBP'
+  ) {
+    return true; // RIFF….WEBP
+  }
+  return false;
+}
 
 interface PuRow {
   pu_code: string;
@@ -344,7 +364,14 @@ export class FieldService {
     const rejected = await this.redis
       .get(EC8A_REJECTED_PREFIX + dto.ec8a_file_key)
       .catch(() => null);
+    if (rejected === 'BAD_FORMAT') {
+      throw new UnsupportedMediaTypeException({
+        code: 'EC8A_BAD_FORMAT',
+        message: 'Compressed Form EC8A must be a JPEG or WebP image',
+      });
+    }
     if (rejected) {
+      // 'TOO_LARGE' (and any legacy '1' from earlier builds)
       throw new PayloadTooLargeException({
         code: 'EC8A_TOO_LARGE',
         message: `Compressed Form EC8A must be ≤ ${MAX_EC8A_BYTES / 1024} KB`,
@@ -364,12 +391,36 @@ export class FieldService {
     }
     if (contentLength > MAX_EC8A_BYTES) {
       await this.redis
-        .set(EC8A_REJECTED_PREFIX + dto.ec8a_file_key, '1', 'EX', EC8A_REJECTED_TTL_SEC)
+        .set(
+          EC8A_REJECTED_PREFIX + dto.ec8a_file_key,
+          'TOO_LARGE',
+          'EX',
+          EC8A_REJECTED_TTL_SEC,
+        )
         .catch(() => undefined);
       await this.r2.deleteObject(dto.ec8a_file_key).catch(() => undefined);
       throw new PayloadTooLargeException({
         code: 'EC8A_TOO_LARGE',
         message: `Compressed Form EC8A must be ≤ ${MAX_EC8A_BYTES / 1024} KB`,
+      });
+    }
+    // SEC-02 (red-team): magic-byte check — reject payloads that are not
+    // actually JPEG/WebP regardless of the declared Content-Type; sweep +
+    // denylist the same way as the oversize path.
+    const raw = await this.r2.getObjectBytes(dto.ec8a_file_key);
+    if (!isEc8aMagic(raw)) {
+      await this.redis
+        .set(
+          EC8A_REJECTED_PREFIX + dto.ec8a_file_key,
+          'BAD_FORMAT',
+          'EX',
+          EC8A_REJECTED_TTL_SEC,
+        )
+        .catch(() => undefined);
+      await this.r2.deleteObject(dto.ec8a_file_key).catch(() => undefined);
+      throw new UnsupportedMediaTypeException({
+        code: 'EC8A_BAD_FORMAT',
+        message: 'Compressed Form EC8A must be a JPEG or WebP image',
       });
     }
     // Server-side hashing: the stored digest covers the bytes that actually
